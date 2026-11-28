@@ -12,14 +12,17 @@ interface Weapon {
   baseScore: number;
   icon: string;
   blurb: string;
+  color: string; // leaderboard badge border / tint
 }
 
 interface WeaponInstance {
   weapon: Weapon;
   refinement: number; // 0..MAX_REFINE
   quality: string; // quality tier key
+  bestQuality: number; // highest quality index already paid out at this evolve stage
   elements: string[]; // element keys
   evolveStage: number; // index into the weapon's evolution chain
+  oddsFactor: number; // success-chance multiplier from the base that was picked (fixed for the run)
 }
 
 interface QualityTier {
@@ -58,6 +61,22 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   readonly ELEMENT_UNLOCK = 4; // refinement needed before infusing elements
   readonly FAIL_TIME_PENALTY = 3; // seconds lost when the forge "cools" on a miss
   readonly SALVAGE = 0.5; // fraction of score kept on a shatter
+  // The base you pick trades points for odds (a hidden mechanic — the picker does
+  // not spell it out): every success chance (strike, temper, infuse) is the
+  // default rate × a factor that falls as the base rises —
+  //   factor = 1 + (ODDS_REF_BASE − base) × ODDS_PER_BASE_POINT
+  // Tuned by simulation (steady human pace, 2,000 runs per base) so that the
+  // share of runs reaching the final evolution spans ~99% (Fist) to ~75%
+  // (Warhammer): Fist 99 · Dagger 99 · Bow 97 · Spear 97 · Sword 96 · Staff 93 ·
+  // Battle Axe 89 · Shield 84 · Warhammer 76. Re-run a simulation if you add a
+  // base outside 10–32 or change these two numbers.
+  readonly ODDS_REF_BASE = 30; // a base of 30 would forge at exactly the default rates
+  readonly ODDS_PER_BASE_POINT = 0.01; // Fist ×1.20 … Sword ×1.10 … Warhammer ×0.98
+  readonly MAX_RATE = 97; // nothing is ever a sure thing
+  /** Every payout is rolled within ±this fraction of its listed value, so two smiths
+   *  who forge the same weapon still bank different scores. 0 = fixed payouts. */
+  readonly GAIN_SPREAD = 0.15;
+  readonly ACTION_COOLDOWN_MS = 120; // min gap between forge actions (~8/sec — faster than any human)
 
   // ----- state -----
   playerName = '';
@@ -75,10 +94,26 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   result: ForgeResult | null = null;
   private breakdown = { base: 0, refine: 0, quality: 0, element: 0, synergy: 0, evolve: 0 };
 
-  highScores: any[] = [];
+  readonly BOARD_SIZE = 20; // rows fetched per list, up front
+  readonly BOARD_PREVIEW = 7; // rows shown until the start-screen board is expanded
+  /** Start-screen board only: show all fetched rows instead of the preview. */
+  boardExpanded = false;
+  /** Start-screen board only: weapon id the list is filtered to (null = all weapons). */
+  boardWeaponFilter: string | null = null;
+  /** Top scores per "<tab>:<weapon id>", fetched the first time a filter is used. */
+  private filteredScores = new Map<string, any[]>();
+  boardLoading = false;
+  highScores: any[] = []; // main board — real smiths
+  cheaterScores: any[] = []; // flagged runs (bots, exploits, forged scores)
+  /** Which leaderboard list is showing. Always opens on the real smiths. */
+  boardTab: 'smiths' | 'cheaters' = 'smiths';
   toasts: { id: number; message: string; success: boolean }[] = [];
   private toastIdCounter = 0;
   private gameTimer: any;
+  /** Wall-clock end of the run (ms epoch). The clock is derived from this, never
+   *  from counting interval ticks — so it keeps running no matter how the page is driven. */
+  private deadline = 0;
+  private lastActionAt = -Infinity;
 
   // ----- 3D weapon display -----
   modelReady = false; // real glTF rendered → hide the emoji fallback
@@ -104,13 +139,15 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
 
   // ----- data -----
   weapons: Weapon[] = [
-    { id: 'dagger', name: 'Dagger', baseScore: 12, icon: '🗡️', blurb: 'Fast & forgiving' },
-    { id: 'sword', name: 'Sword', baseScore: 20, icon: '⚔️', blurb: 'Balanced classic' },
-    { id: 'bow', name: 'Bow', baseScore: 16, icon: '🏹', blurb: 'Steady aim' },
-    { id: 'spear', name: 'Spear', baseScore: 18, icon: '🔱', blurb: 'Long reach' },
-    { id: 'axe', name: 'Battle Axe', baseScore: 26, icon: '🪓', blurb: 'Heavy hitter' },
-    { id: 'staff', name: 'Staff', baseScore: 22, icon: '🪄', blurb: 'Arcane conduit' },
-    { id: 'hammer', name: 'Warhammer', baseScore: 32, icon: '🔨', blurb: 'High risk, high base' },
+    { id: 'fist', name: 'Fist', baseScore: 10, icon: '👊', blurb: 'Light & quick', color: '#f472b6' },
+    { id: 'dagger', name: 'Dagger', baseScore: 12, icon: '🗡️', blurb: 'Fast & forgiving', color: '#94a3b8' },
+    { id: 'sword', name: 'Sword', baseScore: 20, icon: '⚔️', blurb: 'Balanced classic', color: '#60a5fa' },
+    { id: 'bow', name: 'Bow', baseScore: 16, icon: '🏹', blurb: 'Steady aim', color: '#4ade80' },
+    { id: 'spear', name: 'Spear', baseScore: 18, icon: '🔱', blurb: 'Long reach', color: '#2dd4bf' },
+    { id: 'axe', name: 'Battle Axe', baseScore: 26, icon: '🪓', blurb: 'Heavy hitter', color: '#f87171' },
+    { id: 'staff', name: 'Staff', baseScore: 22, icon: '🪄', blurb: 'Arcane conduit', color: '#c084fc' },
+    { id: 'shield', name: 'Shield', baseScore: 29, icon: '🛡️', blurb: 'Sturdy & stubborn', color: '#facc15' },
+    { id: 'hammer', name: 'Warhammer', baseScore: 32, icon: '🔨', blurb: 'High risk, high base', color: '#fb923c' },
   ];
 
   qualityTiers: QualityTier[] = [
@@ -144,6 +181,8 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   // Evolution lifts the weapon to a grander form (new name + bigger base) but
   // resets refinement / quality / elements — a high-skill detour to a higher ceiling.
   evolutionChains: Record<string, string[]> = {
+    fist: ['Fist', 'Cestus', 'War Claws', 'Járngreipr'],
+    shield: ['Shield', 'Kite Shield', 'Tower Shield', 'Aegis'],
     dagger: ['Dagger', 'Kris', 'Rondel', 'Stiletto'],
     sword: ['Sword', 'Longsword', 'Claymore', 'Excalibur'],
     bow: ['Bow', 'Crossbow', 'Arbalest', 'Ballista'],
@@ -169,8 +208,68 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   }
 
   async loadHighScores(): Promise<void> {
-    const all = (await this.supabaseService.getHighScores()) || [];
-    this.highScores = all.slice(0, 7);
+    const [smiths, cheaters] = await Promise.all([
+      this.supabaseService.getHighScores(false, this.BOARD_SIZE),
+      this.supabaseService.getHighScores(true, this.BOARD_SIZE),
+    ]);
+    this.highScores = smiths || [];
+    this.cheaterScores = cheaters || [];
+    // per-weapon lists are stale now — drop them and refetch the one on screen
+    this.filteredScores.clear();
+    await this.loadFilteredScores();
+  }
+
+  /** Fetch the top scores for the active tab + weapon filter, once. */
+  private async loadFilteredScores(): Promise<void> {
+    const weaponId = this.boardWeaponFilter;
+    if (!weaponId) return;
+    const cheaters = this.boardTab === 'cheaters';
+    const key = `${this.boardTab}:${weaponId}`;
+    if (this.filteredScores.has(key)) return;
+    this.boardLoading = true;
+    try {
+      const rows = await this.supabaseService.getHighScores(cheaters, this.BOARD_SIZE, weaponId);
+      this.filteredScores.set(key, rows || []);
+    } finally {
+      this.boardLoading = false;
+    }
+  }
+
+  setBoardTab(tab: 'smiths' | 'cheaters'): Promise<void> {
+    this.boardTab = tab;
+    return this.loadFilteredScores();
+  }
+  /** Filter the start-screen board to one base weapon (null = all weapons). */
+  setWeaponFilter(weaponId: string | null): Promise<void> {
+    this.boardWeaponFilter = weaponId;
+    return this.loadFilteredScores();
+  }
+  filterWeapon(): Weapon | null {
+    return this.weapons.find(w => w.id === this.boardWeaponFilter) ?? null;
+  }
+  toggleBoardExpanded(): void {
+    this.boardExpanded = !this.boardExpanded;
+  }
+  /** Every fetched row (up to BOARD_SIZE) of the list selected by the tabs, all weapons. */
+  private tabRows(): any[] {
+    return this.boardTab === 'cheaters' ? this.cheaterScores : this.highScores;
+  }
+  /** Start screen: the tab's rows, narrowed to the weapon filter when one is active. */
+  boardRows(): any[] {
+    if (!this.boardWeaponFilter) return this.tabRows();
+    return this.filteredScores.get(`${this.boardTab}:${this.boardWeaponFilter}`) ?? [];
+  }
+  /** The base weapon recorded on a leaderboard row (its weapon_id column), if any. */
+  boardWeapon(row: { weapon_id?: string | null }): Weapon | null {
+    return (row?.weapon_id && this.weapons.find(w => w.id === row.weapon_id)) || null;
+  }
+  /** Start screen: the preview, or everything once expanded. */
+  startBoardRows(): any[] {
+    return this.boardExpanded ? this.boardRows() : this.boardRows().slice(0, this.BOARD_PREVIEW);
+  }
+  /** Game-over panel: always the all-weapons preview. */
+  resultBoardRows(): any[] {
+    return this.tabRows().slice(0, this.BOARD_PREVIEW);
   }
 
   // ===================== flow =====================
@@ -184,12 +283,17 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
     this.score = 0;
     this.breakdown = { base: 0, refine: 0, quality: 0, element: 0, synergy: 0, evolve: 0 };
     this.timeRemaining = this.GAME_TIME;
+    this.deadline = 0;
+    this.lastActionAt = -Infinity;
     this.currentWeapon = null;
     this.selectedElement = '';
     this.result = null;
     this.toasts = [];
     this.showFinishConfirmation = false;
     this.showGameOverModal = false;
+    this.boardTab = 'smiths';
+    this.boardExpanded = false;
+    this.boardWeaponFilter = null;
 
     // the clock only starts once a weapon is chosen (selectWeapon)
     if (this.gameTimer) clearInterval(this.gameTimer);
@@ -198,13 +302,47 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
 
   private startTimer(): void {
     if (this.gameTimer) clearInterval(this.gameTimer);
+    this.deadline = Date.now() + this.GAME_TIME * 1000;
+    this.timeRemaining = this.GAME_TIME;
+    // The interval only refreshes the display; the deadline is the source of truth.
     this.gameTimer = setInterval(() => {
-      this.timeRemaining--;
-      if (this.timeRemaining <= 8 && this.timeRemaining > 0) {
-        this.juice.blip(660, { type: 'sine', duration: 0.05, gain: 0.025 });
+      const left = this.timeLeft();
+      if (left !== this.timeRemaining) {
+        this.timeRemaining = left;
+        if (left <= 8 && left > 0) {
+          this.juice.blip(660, { type: 'sine', duration: 0.05, gain: 0.025 });
+        }
       }
-      if (this.timeRemaining <= 0) this.endGame('Time up!');
-    }, 1000);
+      if (left <= 0) this.endGame('Time up!');
+    }, 250);
+  }
+
+  /** Whole seconds left on the clock. */
+  private timeLeft(): number {
+    return Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
+  }
+
+  /** A failure burns clock time — and can end the run outright (no 1-second floor). */
+  private penalize(seconds: number): void {
+    this.deadline -= seconds * 1000;
+    this.timeRemaining = this.timeLeft();
+    if (this.timeRemaining <= 0) this.endGame('Time up!');
+  }
+
+  /** Gate for every forge action: the run must be live, the clock must not have
+   *  expired (checked here, not only on the interval tick), and the previous
+   *  action must be at least ACTION_COOLDOWN_MS old. */
+  private canAct(): boolean {
+    if (!this.gameActive || this.gameOver || !this.currentWeapon) return false;
+    if (Date.now() >= this.deadline) {
+      this.timeRemaining = 0;
+      this.endGame('Time up!');
+      return false;
+    }
+    const now = performance.now();
+    if (now - this.lastActionAt < this.ACTION_COOLDOWN_MS) return false;
+    this.lastActionAt = now;
+    return true;
   }
 
   selectWeapon(id: string): void {
@@ -212,7 +350,16 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
     const weapon = this.weapons.find(w => w.id === id);
     if (!weapon) return;
     // clone — Evolve mutates baseScore, and we must not corrupt the master list
-    this.currentWeapon = { weapon: { ...weapon }, refinement: 0, quality: 'common', elements: [], evolveStage: 0 };
+    this.currentWeapon = {
+      weapon: { ...weapon },
+      refinement: 0,
+      quality: 'common',
+      bestQuality: 0,
+      elements: [],
+      evolveStage: 0,
+      // taken from the base as picked — evolving raises baseScore but never worsens the odds
+      oddsFactor: this.oddsFactorFor(weapon.baseScore),
+    };
     this.score = weapon.baseScore;
     this.breakdown.base = weapon.baseScore;
     this.loadViewerWeapon(); // usually a no-op — the viewer mounts via @ViewChild after this render
@@ -255,7 +402,7 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
 
     if (submitted > 0 && this.currentWeapon) {
       try {
-        await this.supabaseService.insertHighScore(this.playerName, submitted, this.result.name);
+        await this.supabaseService.insertHighScore(this.playerName, submitted, this.result.name, this.currentWeapon.weapon.id);
         await this.loadHighScores();
       } catch (e) {
         console.error('high score submit failed', e);
@@ -279,13 +426,19 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   }
 
   // ===================== actions =====================
+  /** Roll an actual payout around its listed value (uniform within ±GAIN_SPREAD). */
+  private rollGain(listed: number): number {
+    const factor = 1 + (Math.random() * 2 - 1) * this.GAIN_SPREAD;
+    return Math.max(1, Math.round(listed * factor));
+  }
+
   refine(): void {
-    if (!this.canRefine()) return;
+    if (!this.canRefine() || !this.canAct()) return;
     const lvl = this.currentWeapon!.refinement;
-    const rate = this.refineRate(lvl);
+    const rate = this.nextRefineRate();
     if (Math.random() * 100 < rate) {
       this.currentWeapon!.refinement++;
-      const gain = this.refineGain(this.currentWeapon!.refinement);
+      const gain = this.rollGain(this.refineGain(this.currentWeapon!.refinement));
       this.score += gain;
       this.breakdown.refine += gain;
       this.showToast(`Refined to +${this.currentWeapon!.refinement}!  +${gain}`, true);
@@ -295,28 +448,36 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
       this.juiceForge(false);
       this.endGame('Your weapon shattered!', true);
     } else {
-      this.timeRemaining = Math.max(1, this.timeRemaining - this.FAIL_TIME_PENALTY);
       this.showToast(`Missed — the forge cooled  −${this.FAIL_TIME_PENALTY}s`, false);
       this.juice.shake(document.querySelector('.weapon-display'), 5, 200);
       this.juice.blip(180, { type: 'sawtooth', duration: 0.12, gain: 0.04 });
+      this.penalize(this.FAIL_TIME_PENALTY);
     }
   }
 
   temper(): void {
-    if (!this.canTemper()) return;
+    if (!this.canTemper() || !this.canAct()) return;
+    const w = this.currentWeapon!;
     const next = this.nextQuality()!;
-    const rate = this.qualitySuccess[next.key];
+    const rate = this.nextQualityRate();
     if (Math.random() * 100 < rate) {
-      this.currentWeapon!.quality = next.key;
-      const gain = this.currentWeapon!.weapon.baseScore * next.mult;
-      this.score += gain;
-      this.breakdown.quality += gain;
-      this.showToast(`Tempered to ${next.label}!  +${gain}`, true);
+      w.quality = next.key;
+      const idx = this.qualityIndex();
+      if (idx > w.bestQuality) {
+        // each tier pays once per evolve stage — re-climbing after a crack restores
+        // the quality (and the path to Legendary / Evolve) but earns nothing again
+        w.bestQuality = idx;
+        const gain = this.rollGain(w.weapon.baseScore * next.mult);
+        this.score += gain;
+        this.breakdown.quality += gain;
+        this.showToast(`Tempered to ${next.label}!  +${gain}`, true);
+      } else {
+        this.showToast(`Restored to ${next.label}`, true);
+      }
       this.juiceForge(true);
     } else {
       // higher tiers: more time lost + a chance the temper cracks the current quality down a tier
       const pen = this.temperFail[next.key] ?? { time: this.FAIL_TIME_PENALTY, drop: 0 };
-      this.timeRemaining = Math.max(1, this.timeRemaining - pen.time);
       const idx = this.qualityIndex();
       if (pen.drop > 0 && idx > 0 && Math.random() * 100 < pen.drop) {
         const dropped = this.qualityTiers[idx - 1];
@@ -328,47 +489,51 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
         this.juice.shake(document.querySelector('.weapon-display'), 5, 200);
         this.juice.blip(180, { type: 'sawtooth', duration: 0.12, gain: 0.04 });
       }
+      // after the crack roll, so a run that ends here banks the weapon as it really is
+      this.penalize(pen.time);
     }
   }
 
   infuse(element: string): void {
     if (!this.currentWeapon || !this.gameActive) return;
     this.selectedElement = element;
-    if (!this.canInfuse()) return;
-    const rate = this.elementRate(this.currentWeapon.elements.length);
+    if (!this.canInfuse() || !this.canAct()) return;
+    const rate = this.nextElementRate();
     if (Math.random() * 100 < rate) {
       this.currentWeapon.elements.push(element);
-      const gain = 40 * this.currentWeapon.elements.length;
+      const gain = this.rollGain(40 * this.currentWeapon.elements.length);
       this.score += gain;
       this.breakdown.element += gain;
       let msg = `Infused ${this.elementLabel(element)}!  +${gain}`;
       if (this.currentWeapon.elements.length === 4) {
-        this.score += 200;
-        this.breakdown.synergy += 200;
-        msg = `Elementalist synergy!  +${gain} +200`;
+        const synergy = this.rollGain(200);
+        this.score += synergy;
+        this.breakdown.synergy += synergy;
+        msg = `Elementalist synergy!  +${gain} +${synergy}`;
       }
       this.showToast(msg, true);
       this.selectedElement = '';
       this.juiceForge(true);
     } else {
-      this.timeRemaining = Math.max(1, this.timeRemaining - this.FAIL_TIME_PENALTY);
       this.showToast(`${this.elementLabel(element)} fizzled  −${this.FAIL_TIME_PENALTY}s`, false);
       this.juice.shake(document.querySelector('.weapon-display'), 5, 200);
       this.juice.blip(180, { type: 'sawtooth', duration: 0.12, gain: 0.04 });
+      this.penalize(this.FAIL_TIME_PENALTY);
     }
   }
 
   evolve(): void {
-    if (!this.canEvolve()) return;
+    if (!this.canEvolve() || !this.canAct()) return;
     const w = this.currentWeapon!;
     w.evolveStage++;
     w.weapon.baseScore = Math.round(w.weapon.baseScore * 1.6);
-    const bonus = 150 + w.weapon.baseScore * 4;
+    const bonus = this.rollGain(150 + w.weapon.baseScore * 4);
     this.score += bonus;
     this.breakdown.evolve += bonus;
     // a grander weapon — but the work resets
     w.refinement = 0;
     w.quality = 'common';
+    w.bestQuality = 0; // new form, new base — its tiers pay fresh
     w.elements = [];
     this.showToast(`Evolved into the ${this.weaponBaseName()}!  +${bonus}`, true);
     this.playEvolveFx();
@@ -399,6 +564,17 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   }
 
   // ===================== rules =====================
+  /** Success-chance multiplier for a base: >1 for light bases, <1 for heavy ones. */
+  oddsFactorFor(baseScore: number): number {
+    return 1 + (this.ODDS_REF_BASE - baseScore) * this.ODDS_PER_BASE_POINT;
+  }
+  /** A default rate adjusted for the base being forged — the number shown AND rolled. */
+  private withBaseOdds(rate: number): number {
+    const factor = this.currentWeapon?.oddsFactor ?? 1;
+    return Math.min(this.MAX_RATE, Math.max(1, Math.round(rate * factor)));
+  }
+
+  /** Default strike success chance at a refinement level (before the base adjustment). */
   refineRate(level: number): number {
     let r: number;
     if (level < 5) r = 92 - level * 4; // 0-4: 92,88,84,80,76
@@ -412,6 +588,7 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
     const danger = newLevel > this.DANGER_FROM ? (newLevel - this.DANGER_FROM) * 25 : 0;
     return 12 * newLevel + danger;
   }
+  /** Default infuse success chance with `count` elements already bound (before the base adjustment). */
   elementRate(count: number): number {
     return Math.max(15, 78 - count * 16);
   }
@@ -460,7 +637,7 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
     return !!this.currentWeapon && this.currentWeapon.refinement >= this.DANGER_FROM;
   }
   nextRefineRate(): number {
-    return this.currentWeapon ? this.refineRate(this.currentWeapon.refinement) : 0;
+    return this.currentWeapon ? this.withBaseOdds(this.refineRate(this.currentWeapon.refinement)) : 0;
   }
   nextRefineGain(): number {
     return this.currentWeapon ? this.refineGain(this.currentWeapon.refinement + 1) : 0;
@@ -484,11 +661,14 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
   }
   nextQualityRate(): number {
     const n = this.nextQuality();
-    return n ? this.qualitySuccess[n.key] : 0;
+    return n ? this.withBaseOdds(this.qualitySuccess[n.key]) : 0;
   }
   nextQualityGain(): number {
     const n = this.nextQuality();
-    return n && this.currentWeapon ? this.currentWeapon.weapon.baseScore * n.mult : 0;
+    if (!n || !this.currentWeapon) return 0;
+    // a tier already paid at this stage (re-climb after a crack) is worth nothing more
+    if (this.qualityIndex() + 1 <= this.currentWeapon.bestQuality) return 0;
+    return this.currentWeapon.weapon.baseScore * n.mult;
   }
 
   elementLabel(key: string): string {
@@ -501,7 +681,7 @@ export class MiniGameBlacksmithComponent implements OnInit, OnDestroy {
     return !!this.currentWeapon?.elements.includes(key);
   }
   nextElementRate(): number {
-    return this.currentWeapon ? this.elementRate(this.currentWeapon.elements.length) : 0;
+    return this.currentWeapon ? this.withBaseOdds(this.elementRate(this.currentWeapon.elements.length)) : 0;
   }
 
   /** DOM accent color for the current evolution stage (matches the 3D tint). */

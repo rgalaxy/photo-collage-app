@@ -169,6 +169,123 @@
 }
 
 /* ============ Leaderboard list (shared) ============ */
+.lb-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--pg-border, rgba(255, 255, 255, 0.1));
+}
+.lb-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pg-text-dim, #a8a8c0);
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.lb-tab:hover {
+  color: var(--pg-text, #f4f4fb);
+}
+.lb-tab:focus-visible {
+  outline: 2px solid var(--brand-cyan, #22d3ee);
+  outline-offset: 1px;
+}
+.lb-tab.active {
+  background: rgba(255, 214, 58, 0.16);
+  color: #ffd63a;
+}
+.lb-tab.cheat.active {
+  background: rgba(251, 113, 133, 0.16);
+  color: #fb7185;
+}
+.lb-note {
+  margin: 0 0 10px;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--pg-text-faint, #6f6f8a);
+}
+/* Start-screen board: a fixed-size card. The list is always exactly seven rows
+   tall (BOARD_PREVIEW in the component) — fewer rows leave blank space, more
+   rows scroll inside it — and the caption and the "Show top" button always keep
+   their space. Nothing above or below moves when the tab or weapon filter
+   changes, so the filter chips stay under the pointer. */
+.start-board {
+  --lb-row: calc(3.4rem + 16px); /* name line + two weapon-name lines + row padding */
+  --lb-gap: 4px;
+  --lb-list-h: calc(7 * var(--lb-row) + 6 * var(--lb-gap));
+}
+.start-board .lb-note {
+  min-height: 2.8em; /* two lines at line-height 1.4 — the longest caption */
+}
+.start-board .lb-list {
+  height: var(--lb-list-h);
+  gap: var(--lb-gap);
+}
+.start-board .lb-item {
+  flex: none;
+  height: var(--lb-row);
+}
+.start-board .lb-name {
+  line-height: 1.3;
+}
+.start-board .lb-item-name {
+  /* long weapon names clamp to two lines (full name on hover) so every row is the same height */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.lb-more.is-hidden {
+  visibility: hidden;
+}
+.lb-list.expanded {
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+.lb-more {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--pg-border, rgba(255, 255, 255, 0.1));
+  background: transparent;
+  color: var(--pg-text-dim, #a8a8c0);
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.lb-more:hover {
+  color: var(--pg-text, #f4f4fb);
+  border-color: rgba(255, 214, 58, 0.5);
+}
+.lb-more:focus-visible {
+  outline: 2px solid var(--brand-cyan, #22d3ee);
+  outline-offset: 1px;
+}
+.lb-list.cheat .lb-score {
+  color: #fb7185;
+}
+.lb-list.cheat .lb-name {
+  color: var(--pg-text-dim, #a8a8c0);
+}
 .lb-list {
   list-style: none;
   margin: 0;
@@ -184,6 +301,71 @@
   gap: 12px;
   padding: 8px 10px;
   border-radius: 10px;
+}
+/* Right edge of a row: base-weapon badge in the top corner, score in the bottom corner. */
+.lb-side {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 4px;
+}
+/* --wc is the weapon's colour */
+.lb-weapon {
+  margin-bottom: auto; /* pins the badge to the top, leaving the score at the bottom */
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 0.74rem;
+  line-height: 1;
+  border-radius: 7px;
+  border: 1px solid var(--wc, #6f6f8a);
+  background: color-mix(in srgb, var(--wc, #6f6f8a) 26%, #0b0b14);
+  cursor: default;
+}
+/* Weapon filter chips under the tabs */
+.lb-filters {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0 0 12px;
+}
+.lb-filter {
+  height: 30px;
+  min-width: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.82rem;
+  line-height: 1;
+  border-radius: 8px;
+  border: 1px solid var(--pg-border, rgba(255, 255, 255, 0.1));
+  background: transparent;
+  color: var(--pg-text-dim, #a8a8c0);
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.lb-filter.all {
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+}
+.lb-filter:hover {
+  opacity: 1;
+}
+.lb-filter:focus-visible {
+  outline: 2px solid var(--brand-cyan, #22d3ee);
+  outline-offset: 1px;
+}
+.lb-filter.active {
+  opacity: 1;
+  border-color: var(--wc, #ffd63a);
+  background: color-mix(in srgb, var(--wc, #ffd63a) 26%, #0b0b14);
+  color: var(--pg-text, #f4f4fb);
 }
 .lb-item.gold {
   background: linear-gradient(90deg, rgba(255, 214, 58, 0.16), transparent);

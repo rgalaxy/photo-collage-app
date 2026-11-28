@@ -19,6 +19,7 @@ const MODELS_BASE = '/assets/models/weapons/gltf';
 
 /** Which glTF file renders each evolution stage of a weapon line. */
 const STAGE_MODELS: Record<string, string[]> = {
+  fist: ['fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'],
   dagger: ['dagger_A', 'dagger_B', 'dagger_B', 'dagger_B'],
   sword: ['sword_A', 'sword_B', 'sword_C', 'sword_E'],
   bow: ['bow_A_withString', 'bow_B_withString', 'bow_B_withString', 'bow_B_withString'],
@@ -26,6 +27,7 @@ const STAGE_MODELS: Record<string, string[]> = {
   hammer: ['hammer_A', 'hammer_B', 'hammer_C', 'hammer_C'],
   spear: ['spear_A', 'spear_A', 'halberd', 'halberd'],
   staff: ['staff_A', 'staff_A', 'staff_B', 'staff_B'],
+  shield: ['shield_A', 'shield_B', 'shield_C', 'shield_C'],
 };
 
 /**

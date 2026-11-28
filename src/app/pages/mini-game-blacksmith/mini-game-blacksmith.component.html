@@ -4,7 +4,13 @@
   <!-- Toasts -->
   <div class="toast-stack" aria-live="polite">
     @for (toast of toasts; track toast.id) {
-      <div class="toast" [class.ok]="toast.success" [class.bad]="!toast.success">{{ toast.message }}</div>
+      <div
+        class="toast"
+        [class.ok]="toast.success"
+        [class.bad]="!toast.success"
+      >
+        {{ toast.message }}
+      </div>
     }
   </div>
 
@@ -16,9 +22,11 @@
           <p class="start-kicker">forge · leaderboard challenge</p>
           <h2 class="start-title">Forge a <span class="grad">legend</span>.</h2>
           <p class="start-sub">
-            {{ GAME_TIME }} seconds at the anvil. Strike to refine, temper for quality, infuse the
-            elements — and <strong>bank your masterpiece</strong> before the clock dies. Push too
-            far past <strong>+{{ DANGER_FROM }}</strong> and the blade <strong>shatters</strong>.
+            {{ GAME_TIME }} seconds at the anvil. Strike to refine, temper for
+            quality, infuse the elements — and
+            <strong>bank your masterpiece</strong> before the clock dies. Push
+            too far past <strong>+{{ DANGER_FROM }}</strong> and the blade
+            <strong>shatters</strong>.
           </p>
           <input
             class="name-input"
@@ -29,28 +37,104 @@
             aria-label="Blacksmith name"
           />
           <div class="start-actions">
-            <button class="btn-forge" (click)="startGame()">Enter the forge <span>→</span></button>
-            <button class="btn-ghost" (click)="openHowToPlayModal()">How to play</button>
+            <button class="btn-forge" (click)="startGame()">
+              Enter the forge <span>→</span>
+            </button>
+            <button class="btn-ghost" (click)="openHowToPlayModal()">
+              How to play
+            </button>
           </div>
         </div>
 
         <div class="start-board">
-          <h3>🏆 Top smiths</h3>
-          <ol class="lb-list">
-            @for (s of highScores; track $index; let i = $index) {
-              <li class="lb-item" [class.gold]="i === 0">
+          <div class="lb-tabs" role="tablist" aria-label="Leaderboard">
+            <button
+              class="lb-tab"
+              role="tab"
+              [class.active]="boardTab === 'smiths'"
+              [attr.aria-selected]="boardTab === 'smiths'"
+              (click)="setBoardTab('smiths')"
+            >
+              🏆 Top smiths
+            </button>
+            <button
+              class="lb-tab cheat"
+              role="tab"
+              [class.active]="boardTab === 'cheaters'"
+              [attr.aria-selected]="boardTab === 'cheaters'"
+              (click)="setBoardTab('cheaters')"
+            >
+              🤖 Bots &amp; anomalies
+            </button>
+          </div>
+          <div class="lb-filters" role="group" aria-label="Filter by base weapon">
+            <button class="lb-filter all" [class.active]="!boardWeaponFilter" [attr.aria-pressed]="!boardWeaponFilter" (click)="setWeaponFilter(null)">All</button>
+            @for (w of weapons; track w.id) {
+              <button
+                class="lb-filter"
+                [class.active]="boardWeaponFilter === w.id"
+                [attr.aria-pressed]="boardWeaponFilter === w.id"
+                [style.--wc]="w.color"
+                [title]="w.name"
+                [attr.aria-label]="w.name"
+                (click)="setWeaponFilter(w.id)"
+              >{{ w.icon }}</button>
+            }
+          </div>
+          <p class="lb-note">
+            @if (boardTab === "cheaters") {
+              Flagged runs — scripts, exploits and forged scores. Kept on
+              record, not ranked with the smiths.
+            } @else if (filterWeapon(); as fw) {
+              Top {{ fw.name }} scores, best first.
+            } @else {
+              Top scores across every weapon, best first.
+            }
+          </p>
+          <ol class="lb-list" [class.cheat]="boardTab === 'cheaters'" [class.expanded]="boardExpanded">
+            @for (s of startBoardRows(); track $index; let i = $index) {
+              <li
+                class="lb-item"
+                [class.gold]="i === 0 && boardTab === 'smiths'"
+              >
                 <span class="lb-rank">{{ i + 1 }}</span>
                 <span class="lb-main">
                   <span class="lb-name">{{ s.screen_name }}</span>
-                  @if (s.item_name) { <span class="lb-item-name">{{ s.item_name }}</span> }
+                  @if (s.item_name) {
+                    <span class="lb-item-name" [title]="s.item_name">{{ s.item_name }}</span>
+                  }
                 </span>
-                <span class="lb-score">{{ s.score }}</span>
+                <span class="lb-side">
+                  @if (boardWeapon(s); as bw) {
+                    <span class="lb-weapon" [style.--wc]="bw.color" [title]="bw.name" [attr.aria-label]="'Forged from: ' + bw.name">{{ bw.icon }}</span>
+                  }
+                  <span class="lb-score">{{ s.score }}</span>
+                </span>
               </li>
             }
-            @if (highScores.length === 0) {
-              <li class="lb-empty">No scores yet — be the first!</li>
+            @if (boardRows().length === 0) {
+              <li class="lb-empty">
+                @if (boardLoading) {
+                  Loading…
+                } @else if (filterWeapon(); as fw) {
+                  No {{ fw.name }} scores {{ boardTab === "cheaters" ? "flagged." : "yet." }}
+                } @else {
+                  {{ boardTab === "cheaters" ? "No flagged runs." : "No scores yet — be the first!" }}
+                }
+              </li>
             }
           </ol>
+          <!-- always rendered (hidden when there is nothing more to show) so the card keeps its height -->
+          <button
+            class="lb-more"
+            [class.is-hidden]="boardRows().length <= BOARD_PREVIEW"
+            [disabled]="boardRows().length <= BOARD_PREVIEW"
+            [attr.aria-hidden]="boardRows().length <= BOARD_PREVIEW"
+            [attr.aria-expanded]="boardExpanded"
+            (click)="toggleBoardExpanded()"
+          >
+            {{ boardExpanded ? "Show less" : "Show top " + boardRows().length }}
+          </button>
         </div>
       </section>
     }
@@ -61,7 +145,10 @@
         <div class="picker-head">
           <span class="hud-pill time">⏱ {{ GAME_TIME }}s</span>
           <h2>Choose your base</h2>
-          <p>Higher base = higher ceiling, but harder to perfect. The clock starts when you pick.</p>
+          <p>
+            Higher base = higher ceiling, but harder to perfect. The clock
+            starts when you pick.
+          </p>
         </div>
         <div class="weapon-grid">
           @for (w of weapons; track w.id) {
@@ -82,9 +169,14 @@
         <div class="hud">
           <div class="hud-stat">
             <span class="hud-label">Time</span>
-            <span class="hud-val time" [class.low]="timeRemaining <= 10">{{ timeRemaining }}<small>s</small></span>
+            <span class="hud-val time" [class.low]="timeRemaining <= 10"
+              >{{ timeRemaining }}<small>s</small></span
+            >
           </div>
-          <div class="hud-name" [style.color]="currentWeapon.evolveStage ? stageGlow() : null">
+          <div
+            class="hud-name"
+            [style.color]="currentWeapon.evolveStage ? stageGlow() : null"
+          >
             {{ getWeaponDisplayName() }}
           </div>
           <div class="hud-stat right">
@@ -120,12 +212,20 @@
               <span class="wd-refine-val">+{{ currentWeapon.refinement }}</span>
               <span class="wd-refine-max">/{{ MAX_REFINE }}</span>
             </div>
-            <div class="wd-bar"><span [style.width.%]="(currentWeapon.refinement / MAX_REFINE) * 100"></span></div>
+            <div class="wd-bar">
+              <span
+                [style.width.%]="(currentWeapon.refinement / MAX_REFINE) * 100"
+              ></span>
+            </div>
 
             <div class="wd-badges">
-              <span class="badge q-badge q-{{ currentWeapon.quality }}">{{ currentQualityLabel() }}</span>
+              <span class="badge q-badge q-{{ currentWeapon.quality }}">{{
+                currentQualityLabel()
+              }}</span>
               @for (e of currentWeapon.elements; track e) {
-                <span class="badge e-badge" [title]="elementLabel(e)">{{ elementIcon(e) }}</span>
+                <span class="badge e-badge" [title]="elementLabel(e)">{{
+                  elementIcon(e)
+                }}</span>
               }
             </div>
 
@@ -136,32 +236,64 @@
 
           <!-- Actions -->
           <div class="actions">
-            <button class="action refine" [class.danger]="isDanger()" (click)="refine()" [disabled]="!canRefine()">
+            <button
+              class="action refine"
+              [class.danger]="isDanger()"
+              (click)="refine()"
+              [disabled]="!canRefine()"
+            >
               <span class="a-top">
                 <span class="a-name">⚒ Strike</span>
-                <span class="a-rate" [class.bad]="isDanger()">{{ nextRefineRate() }}%</span>
+                <span class="a-rate" [class.bad]="isDanger()"
+                  >{{ nextRefineRate() }}%</span
+                >
               </span>
               @if (canRefine()) {
-                <span class="a-sub">Refine to +{{ currentWeapon.refinement + 1 }} · +{{ nextRefineGain() }} pts</span>
-                @if (isDanger()) { <span class="a-warn">{{ 100 - nextRefineRate() }}% to shatter</span> }
+                <span class="a-sub"
+                  >Refine to +{{ currentWeapon.refinement + 1 }} · ~{{
+                    nextRefineGain()
+                  }}
+                  pts</span
+                >
+                @if (isDanger()) {
+                  <span class="a-warn"
+                    >{{ 100 - nextRefineRate() }}% to shatter</span
+                  >
+                }
               } @else {
                 <span class="a-sub">Max refinement reached</span>
               }
             </button>
 
-            <button class="action temper" (click)="temper()" [disabled]="!canTemper()">
+            <button
+              class="action temper"
+              (click)="temper()"
+              [disabled]="!canTemper()"
+            >
               <span class="a-top">
                 <span class="a-name">🔥 Temper</span>
-                @if (nextQuality()) { <span class="a-rate">{{ nextQualityRate() }}%</span> }
+                @if (nextQuality()) {
+                  <span class="a-rate">{{ nextQualityRate() }}%</span>
+                }
               </span>
               @if (nextQuality()) {
-                <span class="a-sub">{{ currentQualityLabel() }} → {{ nextQuality()?.label }} · +{{ nextQualityGain() }} pts</span>
+                <span class="a-sub"
+                  >{{ currentQualityLabel() }} → {{ nextQuality()?.label }} ·
+                  {{
+                    nextQualityGain()
+                      ? "~" + nextQualityGain() + " pts"
+                      : "restore (already paid)"
+                  }}</span
+                >
               } @else {
                 <span class="a-sub">Legendary — quality maxed</span>
               }
             </button>
 
-            <div class="action infuse" [class.locked]="currentWeapon.refinement < ELEMENT_UNLOCK">
+            <div
+              class="action infuse"
+              [class.locked]="currentWeapon.refinement < ELEMENT_UNLOCK"
+            >
               <span class="a-top">
                 <span class="a-name">✦ Infuse</span>
                 @if (currentWeapon.refinement >= ELEMENT_UNLOCK) {
@@ -169,9 +301,14 @@
                 }
               </span>
               @if (currentWeapon.refinement < ELEMENT_UNLOCK) {
-                <span class="a-sub">🔒 Unlocks at +{{ ELEMENT_UNLOCK }} refine</span>
+                <span class="a-sub"
+                  >🔒 Unlocks at +{{ ELEMENT_UNLOCK }} refine</span
+                >
               } @else {
-                <span class="a-sub">+{{ 40 * (currentWeapon.elements.length + 1) }} pts · all 4 = +200 synergy</span>
+                <span class="a-sub"
+                  >~{{ 40 * (currentWeapon.elements.length + 1) }} pts · all 4 =
+                  ~200 synergy</span
+                >
                 <div class="elem-row">
                   @for (e of elements; track e.key) {
                     <button
@@ -181,13 +318,20 @@
                       (click)="infuse(e.key)"
                       [attr.aria-label]="'Infuse ' + e.label"
                       [title]="e.label"
-                    >{{ e.icon }}</button>
+                    >
+                      {{ e.icon }}
+                    </button>
                   }
                 </div>
               }
             </div>
 
-            <button class="action evolve" [class.ready]="canEvolve()" (click)="evolve()" [disabled]="!canEvolve()">
+            <button
+              class="action evolve"
+              [class.ready]="canEvolve()"
+              (click)="evolve()"
+              [disabled]="!canEvolve()"
+            >
               <span class="a-top">
                 <span class="a-name">✨ Evolve</span>
                 @if (!evolveMaxed()) {
@@ -195,16 +339,33 @@
                 }
               </span>
               @if (evolveMaxed()) {
-                <span class="a-sub">Fully evolved — the pinnacle of its kind</span>
+                <span class="a-sub"
+                  >Fully evolved — the pinnacle of its kind</span
+                >
               } @else {
                 <span class="a-sub">
-                  @if (canEvolve()) { Reforge — grander form + bigger base, <b>resets all</b> }
-                  @else { Meet all three to reforge: }
+                  @if (canEvolve()) {
+                    Reforge — grander form + bigger base, <b>resets all</b>
+                  } @else {
+                    Meet all three to reforge:
+                  }
                 </span>
                 <div class="evolve-reqs">
-                  <span class="ereq" [class.met]="currentWeapon.refinement >= EVOLVE_REFINE_REQ">+{{ EVOLVE_REFINE_REQ }}</span>
-                  <span class="ereq" [class.met]="qualityIndex() >= EVOLVE_QUALITY_REQ">Masterwork+</span>
-                  <span class="ereq" [class.met]="currentWeapon.elements.length === 4">All elements</span>
+                  <span
+                    class="ereq"
+                    [class.met]="currentWeapon.refinement >= EVOLVE_REFINE_REQ"
+                    >+{{ EVOLVE_REFINE_REQ }}</span
+                  >
+                  <span
+                    class="ereq"
+                    [class.met]="qualityIndex() >= EVOLVE_QUALITY_REQ"
+                    >Masterwork+</span
+                  >
+                  <span
+                    class="ereq"
+                    [class.met]="currentWeapon.elements.length === 4"
+                    >All elements</span
+                  >
                 </div>
               }
             </button>
@@ -226,10 +387,16 @@
         <h3 class="modal-title">Bank this weapon?</h3>
         <p class="modal-weapon">{{ getWeaponDisplayName() }}</p>
         <p class="modal-bigscore">{{ score }} <small>pts</small></p>
-        <p class="modal-hint">Lock it in, or risk one more strike for a higher score.</p>
+        <p class="modal-hint">
+          Lock it in, or risk one more strike for a higher score.
+        </p>
         <div class="modal-actions">
-          <button class="btn-ghost" (click)="cancelFinishForging()">Keep forging</button>
-          <button class="btn-forge" (click)="confirmFinishForging()">Bank it <span>→</span></button>
+          <button class="btn-ghost" (click)="cancelFinishForging()">
+            Keep forging
+          </button>
+          <button class="btn-forge" (click)="confirmFinishForging()">
+            Bank it <span>→</span>
+          </button>
         </div>
       </div>
     </div>
@@ -239,43 +406,106 @@
     <div class="modal-overlay">
       <div class="modal result" [class.shattered]="result.shattered">
         <div class="result-emoji">{{ result.shattered ? "💥" : "🏆" }}</div>
-        <h3 class="modal-title">{{ result.shattered ? "Shattered!" : "Forged!" }}</h3>
+        <h3 class="modal-title">
+          {{ result.shattered ? "Shattered!" : "Forged!" }}
+        </h3>
         <p class="modal-weapon">{{ result.name }}</p>
 
         <div class="breakdown">
-          <div class="bd-row"><span>Base</span><b>{{ result.breakdown.base }}</b></div>
-          <div class="bd-row"><span>Refinement</span><b>{{ result.breakdown.refine }}</b></div>
-          <div class="bd-row"><span>Temper</span><b>{{ result.breakdown.quality }}</b></div>
-          <div class="bd-row"><span>Elements</span><b>{{ result.breakdown.element }}</b></div>
+          <div class="bd-row">
+            <span>Base</span><b>{{ result.breakdown.base }}</b>
+          </div>
+          <div class="bd-row">
+            <span>Refinement</span><b>{{ result.breakdown.refine }}</b>
+          </div>
+          <div class="bd-row">
+            <span>Temper</span><b>{{ result.breakdown.quality }}</b>
+          </div>
+          <div class="bd-row">
+            <span>Elements</span><b>{{ result.breakdown.element }}</b>
+          </div>
           @if (result.breakdown.synergy) {
-            <div class="bd-row"><span>Synergy</span><b>{{ result.breakdown.synergy }}</b></div>
+            <div class="bd-row">
+              <span>Synergy</span><b>{{ result.breakdown.synergy }}</b>
+            </div>
           }
           @if (result.breakdown.evolve) {
-            <div class="bd-row"><span>Evolution</span><b>{{ result.breakdown.evolve }}</b></div>
+            <div class="bd-row">
+              <span>Evolution</span><b>{{ result.breakdown.evolve }}</b>
+            </div>
           }
           @if (result.shattered) {
-            <div class="bd-row salvage"><span>Shatter salvage</span><b>×{{ SALVAGE }}</b></div>
+            <div class="bd-row salvage">
+              <span>Shatter salvage</span><b>×{{ SALVAGE }}</b>
+            </div>
           }
         </div>
 
-        <p class="modal-bigscore final"><small>leaderboard score</small>{{ result.submitted }}</p>
+        <p class="modal-bigscore final">
+          <small>leaderboard score</small>{{ result.submitted }}
+        </p>
 
-        @if (highScores.length) {
+        @if (highScores.length || cheaterScores.length) {
           <div class="result-board">
-            <h4>🏆 Top smiths</h4>
-            <ol class="lb-list">
-              @for (s of highScores; track $index; let i = $index) {
+            <div class="lb-tabs" role="tablist" aria-label="Leaderboard">
+              <button
+                class="lb-tab"
+                role="tab"
+                [class.active]="boardTab === 'smiths'"
+                [attr.aria-selected]="boardTab === 'smiths'"
+                (click)="setBoardTab('smiths')"
+              >
+                🏆 Top smiths
+              </button>
+              <button
+                class="lb-tab cheat"
+                role="tab"
+                [class.active]="boardTab === 'cheaters'"
+                [attr.aria-selected]="boardTab === 'cheaters'"
+                (click)="setBoardTab('cheaters')"
+              >
+                🤖 Bots &amp; anomalies
+              </button>
+            </div>
+            @if (boardTab === "cheaters") {
+              <p class="lb-note">
+                Flagged runs — scripts, exploits and forged scores. Kept on
+                record, not ranked with the smiths.
+              </p>
+            }
+            <ol class="lb-list" [class.cheat]="boardTab === 'cheaters'">
+              @for (s of resultBoardRows(); track $index; let i = $index) {
                 <li
                   class="lb-item"
-                  [class.gold]="i === 0"
-                  [class.you]="s.screen_name === playerName && s.score === result.submitted"
+                  [class.gold]="i === 0 && boardTab === 'smiths'"
+                  [class.you]="
+                    boardTab === 'smiths' &&
+                    s.screen_name === playerName &&
+                    s.score === result.submitted
+                  "
                 >
                   <span class="lb-rank">{{ i + 1 }}</span>
                   <span class="lb-main">
                     <span class="lb-name">{{ s.screen_name }}</span>
-                    @if (s.item_name) { <span class="lb-item-name">{{ s.item_name }}</span> }
+                    @if (s.item_name) {
+                      <span class="lb-item-name">{{ s.item_name }}</span>
+                    }
                   </span>
-                  <span class="lb-score">{{ s.score }}</span>
+                  <span class="lb-side">
+                    @if (boardWeapon(s); as bw) {
+                      <span class="lb-weapon" [style.--wc]="bw.color" [title]="bw.name" [attr.aria-label]="'Forged from: ' + bw.name">{{ bw.icon }}</span>
+                    }
+                    <span class="lb-score">{{ s.score }}</span>
+                  </span>
+                </li>
+              }
+              @if (boardRows().length === 0) {
+                <li class="lb-empty">
+                  {{
+                    boardTab === "cheaters"
+                      ? "No flagged runs."
+                      : "No scores yet."
+                  }}
                 </li>
               }
             </ol>
@@ -284,7 +514,9 @@
 
         <div class="modal-actions">
           <button class="btn-ghost" (click)="closeGameOverModal()">Done</button>
-          <button class="btn-forge" (click)="startNewGame()">Forge again <span>→</span></button>
+          <button class="btn-forge" (click)="startNewGame()">
+            Forge again <span>→</span>
+          </button>
         </div>
       </div>
     </div>
@@ -295,14 +527,45 @@
       <div class="modal howto" (click)="$event.stopPropagation()">
         <h3 class="modal-title">How to forge</h3>
         <ul class="howto-list">
-          <li><b>⚒ Strike</b> refines your weapon (+power, +points). Success drops as it climbs; deep strikes pay a premium.</li>
-          <li><b>⚠ Danger (+{{ DANGER_FROM }} and up)</b> — a failed strike <b>shatters</b> the weapon; you keep only {{ SALVAGE * 100 }}% of your score.</li>
-          <li><b>🔥 Temper</b> raises quality (Common → Legendary). High tiers are hard — a failed Masterwork/Legendary temper can <b>crack the quality back down</b>.</li>
-          <li><b>✦ Infuse</b> elements (unlocks at +{{ ELEMENT_UNLOCK }}). Land all four for an Elementalist synergy bonus.</li>
-          <li><b>✨ Evolve</b> (at +{{ EVOLVE_REFINE_REQ }}, Masterwork+, all 4 elements) reforges a grander weapon with a bigger base — but <b>resets refine, quality &amp; elements</b>. The road to the top of the board.</li>
-          <li>Any failure cools the forge. Beat the clock and <b>bank</b> before disaster.</li>
+          <li>
+            <b>⚒ Strike</b> refines your weapon (+power, +points). Success drops
+            as it climbs; deep strikes pay a premium.
+          </li>
+          <li>
+            <b>⚠ Danger (+{{ DANGER_FROM }} and up)</b> — a failed strike
+            <b>shatters</b> the weapon; you keep only {{ SALVAGE * 100 }}% of
+            your score.
+          </li>
+          <li>
+            <b>🔥 Temper</b> raises quality (Common → Legendary). High tiers are
+            hard — a failed Masterwork/Legendary temper can
+            <b>crack the quality back down</b>, and each tier only pays
+            <b>once</b> per weapon form.
+          </li>
+          <li>
+            <b>✦ Infuse</b> elements (unlocks at +{{ ELEMENT_UNLOCK }}). Land
+            all four for an Elementalist synergy bonus.
+          </li>
+          <li>
+            <b>✨ Evolve</b> (at +{{ EVOLVE_REFINE_REQ }}, Masterwork+, all 4
+            elements) reforges a grander weapon with a bigger base — but
+            <b>resets refine, quality &amp; elements</b>. The road to the top of
+            the board.
+          </li>
+          <li>
+            Listed points are a guide — every payout is rolled within ±{{
+              GAIN_SPREAD * 100
+            }}%, so no two forgings score alike.
+          </li>
+          <li>
+            Any failure cools the forge and burns clock time — run it to zero
+            and the run ends on the spot. Beat the clock and <b>bank</b> before
+            disaster.
+          </li>
         </ul>
-        <button class="btn-forge" (click)="closeHowToPlayModal()">Got it</button>
+        <button class="btn-forge" (click)="closeHowToPlayModal()">
+          Got it
+        </button>
       </div>
     </div>
   }

@@ -14,13 +14,24 @@ export class SupabaseService {
     this.supabase = createClient(supabaseUrl, supabaseAnonKey);
   }
 
-  // Insert a high score
-  async insertHighScore(screenName: string, score: number, itemName: string) {
-    const { data, error } = await this.supabase
+  // Insert a high score. weaponId is the base weapon the run was forged from
+  // (the game's weapon id, e.g. 'hammer') — stored in its own column so the
+  // board never has to guess it from the weapon's display name.
+  async insertHighScore(screenName: string, score: number, itemName: string, weaponId?: string) {
+    const now = new Date().toISOString();
+    const row = { screen_name: screenName, score: score, item_name: itemName, created_at: now, updated_at: now };
+
+    let { data, error } = await this.supabase
       .from('high_scores')
-      .insert([
-        { screen_name: screenName, score: score, item_name: itemName, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
-      ]);
+      .insert([weaponId ? { ...row, weapon_id: weaponId } : row]);
+
+    // The weapon_id column arrives with its own migration. If that has not been
+    // run yet the API rejects the unknown column — save the score without it
+    // rather than lose the run.
+    const unknownColumn = !!error && (error.code === 'PGRST204' || error.code === '42703' || /weapon_id/.test(error.message ?? ''));
+    if (weaponId && unknownColumn) {
+      ({ data, error } = await this.supabase.from('high_scores').insert([row]));
+    }
 
     if (error) {
       console.error('Insert error:', error);
@@ -28,18 +39,37 @@ export class SupabaseService {
     return data;
   }
 
-  // Get top 10 highscores
-  async getHighScores() {
-    const { data, error } = await this.supabase
+  // Get the top Forge scores for one board: the main board (cheaters = false)
+  // or the flagged "Bots & cheaters" list (cheaters = true).
+  // Pass weaponId to get the top scores forged from one base weapon only.
+  async getHighScores(cheaters = false, limit = 10, weaponId?: string) {
+    let query = this.supabase.from('high_scores').select('*').eq('is_cheater', cheaters);
+    if (weaponId) query = query.eq('weapon_id', weaponId);
+    const { data, error } = await query.order('score', { ascending: false }).limit(limit);
+
+    if (!error) return data;
+
+    // A weapon filter needs the weapon_id column (its own migration). Without
+    // it there is nothing to show for a single weapon — never fall back to
+    // unfiltered scores under a filter.
+    if (weaponId) {
+      console.error('Fetch error:', error);
+      return [];
+    }
+
+    // The is_cheater column arrives with the leaderboard-hardening migration.
+    // Until that has been run, nothing is flagged: the main board is simply
+    // every score and the cheater list is empty.
+    if (cheaters) return [];
+    const all = await this.supabase
       .from('high_scores')
       .select('*')
       .order('score', { ascending: false })
-      .limit(10);
-
-    if (error) {
-      console.error('Fetch error:', error);
+      .limit(limit);
+    if (all.error) {
+      console.error('Fetch error:', all.error);
     }
-    return data;
+    return all.data;
   }
 
   // Click The Target Game Methods
