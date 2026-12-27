@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { SupabaseService } from '../../services/supabase.service';
 import { ClickTheTargetGameComponent } from './click-the-target-game.component';
 
@@ -16,7 +17,7 @@ describe('ClickTheTargetGameComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [ClickTheTargetGameComponent],
-      providers: [{ provide: SupabaseService, useValue: spy }],
+      providers: [provideRouter([]), { provide: SupabaseService, useValue: spy }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(ClickTheTargetGameComponent);
