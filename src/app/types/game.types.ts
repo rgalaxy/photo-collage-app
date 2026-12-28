@@ -68,6 +68,14 @@ export const GAMES: GameItem[] = [
     route: '/bubble-reef-game'
   },
   {
+    id: 'juragan-kebun-game',
+    title: 'Juragan Kebun',
+    description: 'Run a terraced Indonesian farm for three days, six minutes in all. Grow shallots, tea, coffee and durian, sell them to buyers as sets for real dishes, and get as rich as you can by sunset.',
+    tags: ['single-player', 'simulation', 'strategy'],
+    imageUrl: '/assets/images/game-covers/juragan-kebun-cover.webp',
+    route: '/juragan-kebun-game'
+  },
+  {
     id: 'snake-game',
     title: 'Snake Game',
     description: 'The timeless snake game with smooth controls and increasing difficulty.',

@@ -58,6 +58,11 @@ export const routes: Routes = [
       import('./pages/bubble-reef-game/bubble-reef-game.component').then(m => m.BubbleReefGameComponent),
   },
   {
+    path: 'juragan-kebun-game',
+    loadComponent: () =>
+      import('./pages/juragan-kebun-game/juragan-kebun-game.component').then(m => m.JuraganKebunGameComponent),
+  },
+  {
     path: 'event/chloe-1st-birthday',
     loadComponent: () =>
       import('./pages/chloe-birthday/chloe-birthday.component').then(m => m.ChloeBirthdayComponent),

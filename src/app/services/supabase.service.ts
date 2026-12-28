@@ -445,4 +445,50 @@ export class SupabaseService {
     }
     return data && data.length > 0 ? data[0] : null;
   }
+
+  // Juragan Kebun Methods
+  // ---------------------------------------------------------------------------
+  // One append-only row per saved run. `score` is the final cash in thousands
+  // of rupiah (1245 = Rp 1.245.000). See
+  //   supabase/migrations/20261228000000_create_juragan_kebun_scores.sql
+  async insertJuraganKebunScore(run: {
+    playerName: string;
+    score: number;
+    setsServed: number;
+    bestStreak: number;
+    cropsHarvested: number;
+  }) {
+    const { data, error } = await this.supabase
+      .from('juragan_kebun_scores')
+      .insert([
+        {
+          player_name: run.playerName,
+          score: run.score,
+          sets_served: run.setsServed,
+          best_streak: run.bestStreak,
+          crops_harvested: run.cropsHarvested,
+        },
+      ]);
+
+    if (error) {
+      console.error('Insert juragan kebun score error:', error);
+      throw error;
+    }
+    return data;
+  }
+
+  // Richest Juragan Kebun runs (global leaderboard).
+  async getJuraganKebunHighScores(limit: number = 10) {
+    const { data, error } = await this.supabase
+      .from('juragan_kebun_scores')
+      .select('player_name, score, sets_served, best_streak')
+      .order('score', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      console.error('Fetch juragan kebun scores error:', error);
+      throw error;
+    }
+    return data;
+  }
 }

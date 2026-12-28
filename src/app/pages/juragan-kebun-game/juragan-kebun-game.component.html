@@ -1,0 +1,349 @@
+<div class="jk {{ screen() }}">
+  @if (showShell()) {
+    <app-game-shell title="Juragan Kebun">
+      @if (screen() === 'playing') {
+        <button shellActions class="shell-btn" type="button" (click)="pause()">Pause</button>
+      }
+    </app-game-shell>
+  }
+
+  <main #stage class="stage">
+    <canvas #sky class="layer" aria-hidden="true"></canvas>
+    <canvas #canvas class="layer" aria-hidden="true"></canvas>
+
+    <!-- The farm: the only area that takes taps and swipes on the canvas -->
+    <div #field class="field" role="application" aria-label="Your farm. Tap or swipe the plots to plant and harvest."></div>
+
+    @if (!ready()) {
+      <p class="loading">Opening the farm…</p>
+    }
+
+    <!-- ============================ PLAYING ============================ -->
+    @if (screen() === 'playing' && hud(); as h) {
+      <div class="topbar">
+        <div class="purse" [attr.aria-label]="'Your money: ' + rupiah(h.cash)">
+          <span class="coin" aria-hidden="true">Rp</span>{{ smallScreen() ? short(h.cash) : rupiah(h.cash).slice(3) }}
+        </div>
+        <div class="clock" [class.rush]="h.rush" [class.ending]="h.ending" role="timer" [attr.aria-label]="'Time left: ' + h.clock">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            @if (h.night) {
+              <path class="moon" d="M19.5 14.8A8.3 8.3 0 1 1 10 3.6a6.8 6.8 0 0 0 9.5 11.2Z" />
+            } @else {
+              <path class="rays" d="M12 1.6v3M12 19.4v3M1.6 12h3M19.4 12h3M4.6 4.6l2.2 2.2M17.2 17.2l2.2 2.2M4.6 19.4l2.2-2.2M17.2 6.8l2.2-2.2" />
+              <circle class="sun" cx="12" cy="12" r="4.8" />
+            }
+          </svg>
+          <b>{{ h.clock }}</b>
+          <small>Day {{ h.day }}</small>
+          <i [style.transform]="'scaleX(' + h.left + ')'"></i>
+        </div>
+        <button class="round" type="button" (click)="pause()" aria-label="Pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+        </button>
+      </div>
+
+      <section class="orders" aria-label="Buyers">
+        @for (t of h.tickets; track t?.id ?? -$index) {
+          @if (t) {
+            <button
+              class="ticket paper-{{ t.slot }}" type="button" [class.ready]="t.ready" [class.urgent]="t.urgent"
+              (click)="serve(t, $event)"
+              [attr.aria-label]="t.buyer + ' wants ' + t.dish + ' for ' + rupiah(t.price) + ' plus a tip of ' + rupiah(t.tip) + (t.ready ? '. Ready to serve.' : '')"
+            >
+              <img class="face" [src]="t.face" alt="" />
+              <span class="who"><small>{{ t.buyer }}</small><b>{{ short(t.price) }}</b></span>
+              <span class="dish"><span>{{ t.dish }}</span>@if (t.bulk) {<i>x2</i>}</span>
+              <span class="needs">
+                @for (n of t.needs; track n.crop) {
+                  <span class="need" [class.ok]="n.have >= n.qty"><img [src]="n.icon" alt="" />{{ n.have }}/{{ n.qty }}</span>
+                }
+              </span>
+              <span class="wait">
+                <span><i [style.transform]="'scaleX(' + t.left + ')'"></i></span>
+                @if (t.urgent) { <b class="fine">fine {{ short(t.fine) }}</b> } @else { <b>tip {{ short(t.tip) }}</b> }
+              </span>
+              @if (t.ready) { <span class="serve">Serve! <small>+{{ short(t.tip) }} tip</small></span> }
+            </button>
+          } @else if (farewells()[$index]; as f) {
+            <div class="ticket empty bye" [class.angry]="!f.happy">
+              <span>{{ f.happy ? 'Thanks!' : f.name }}</span>
+              @if (f.amount) { <b>{{ f.amount }}</b> }
+              <span>{{ f.extra }}</span>
+            </div>
+          } @else {
+            <div class="ticket empty">Next buyer on the way…</div>
+          }
+        }
+      </section>
+
+      <div class="status">
+        @if (h.streak > 1) {
+          <span class="chip streak">Laris manis! <b>+{{ h.streakBonus }}%</b></span>
+        }
+        @if (h.news; as n) {
+          <button class="chip news" type="button" (click)="openTab('barn')">
+            <img [src]="n.icon" alt="" />{{ n.name }} price <b>x{{ n.mult }}</b><i [style.transform]="'scaleX(' + n.left + ')'"></i>
+          </button>
+        }
+        @if (h.rush) { <span class="chip rush">Closing rush <b>+{{ rushBonus }}</b></span> }
+      </div>
+
+      <div class="messages" aria-live="polite">
+        @if (notice(); as n) {
+          <p class="notice {{ n.tone }}">@if (n.icon) {<img [src]="n.icon" alt="" />}{{ n.text }}</p>
+        } @else if (hint()) {
+          <p class="notice coach">{{ hint() }}</p>
+        }
+      </div>
+
+      <section class="dock">
+        <div class="panel seeds" [class.open]="tab() === 'seeds'">
+          <h2>Seeds</h2>
+          <div class="cards">
+            @for (c of crops; track c.id; let i = $index) {
+              <button
+                class="card" type="button" [class.on]="seed() === c.id" [class.poor]="h.cash < c.seed" [style.--land]="c.terraceColor"
+                (click)="pickSeed(c.id)" [attr.aria-pressed]="seed() === c.id" [attr.aria-keyshortcuts]="i + 1"
+                [attr.aria-label]="c.name + ' seed, ' + rupiah(c.seed) + ', grows best on the ' + c.terraceName"
+              >
+                <img [src]="c.icon" alt="" />
+                <span><small>{{ c.name }}</small><b>{{ short(c.seed) }}</b></span>
+                <kbd aria-hidden="true">{{ i + 1 }}</kbd>
+                <em>{{ c.terraceName }}</em>
+              </button>
+            }
+          </div>
+          <p class="about">
+            @if (h.land[seedInfo().terrace]) {
+              <b>{{ seedInfo().localName }}</b> likes the <span class="land" [style.background]="seedInfo().terraceColor">{{ seedInfo().terraceName }}</span>.
+              {{ seedInfo().grow }}s, {{ seedInfo().yield }} {{ seedInfo().harvests > 1 ? 'each, ' + seedInfo().harvests + ' harvests' : 'per harvest' }}.
+            } @else {
+              No land on the <span class="land" [style.background]="seedInfo().terraceColor">{{ seedInfo().terraceName }}</span> yet. Tap its price sign to buy some.
+            }
+          </p>
+        </div>
+
+        <div class="panel barn" [class.open]="tab() === 'barn'" [class.glow]="glow()" [class.stuffed]="h.full">
+          <h2>Sell from the barn <span>{{ h.stored }}/{{ h.capacity }}</span></h2>
+          <div class="cards">
+            @for (s of h.stock; track s.id) {
+              <button
+                class="card" type="button" [class.none]="!s.qty" [class.hot]="s.hot" [class.wanted]="s.wanted && s.qty > 0"
+                (pointerdown)="startSelling(s.id, $event)" (pointerup)="stopSelling()" (pointerleave)="stopSelling()" (pointercancel)="stopSelling()"
+                (keydown.enter)="startSelling(s.id)" (contextmenu)="$event.preventDefault()"
+                [attr.aria-label]="'Sell one ' + s.name + ' for ' + rupiah(s.price) + '. You have ' + s.qty"
+              >
+                <img [src]="s.icon" alt="" draggable="false" /><em>{{ s.qty }}</em>
+                <span>
+                  <small>{{ s.name }}</small>
+                  <span class="tag" [class.up]="s.trend > 0" [class.down]="s.trend < 0"><b>{{ short(s.price) }}</b>@if (s.trend) {<i>{{ s.change }}</i>}</span>
+                </span>
+                @for (g of s.id === sold()?.id ? [sold()!] : []; track g.n) { <i class="gain" aria-hidden="true">+{{ short(g.amount) }}</i> }
+              </button>
+            }
+          </div>
+          @if (h.full) {
+            <p class="about alert">Barn full! Tap a crop to sell it now.</p>
+          } @else {
+            <p class="about">Tap to sell one, hold for more. <b class="good">▲</b> high price, <b class="bad">▼</b> low.<span class="more"> <span class="pink">Pink</span>: a buyer wants it.</span></p>
+          }
+        </div>
+
+        <div class="panel shop" [class.open]="tab() === 'shop'">
+          <h2>Tools</h2>
+          <div class="cards">
+            @for (u of h.tools; track u.id) {
+              <button
+                class="card" type="button" [class.poor]="u.price !== null && !u.can" [class.owned]="u.price === null" [disabled]="u.price === null"
+                (click)="buy(u.id)" [attr.aria-label]="u.name + ': ' + u.effect + (u.price === null ? '. Fully upgraded' : '. ' + rupiah(u.price))"
+              >
+                <img [src]="u.icon" alt="" />
+                <span>
+                  <small>{{ u.short }}</small>
+                  <b>{{ u.price === null ? 'Max' : short(u.price) }}</b>
+                </span>
+                <span class="pips" aria-hidden="true">@for (p of [0, 1, 2].slice(0, u.max); track p) {<i [class.got]="p < u.level"></i>}</span>
+              </button>
+            }
+          </div>
+          <p class="about">Want more land? Tap a price sign on the hill.</p>
+        </div>
+
+        <nav class="tabs" aria-label="Farm menu">
+          <button type="button" [class.on]="tab() === 'seeds'" (click)="openTab('seeds')"><img [src]="art.seeds" alt="" />Seeds</button>
+          <button type="button" [class.on]="tab() === 'barn'" [class.alert]="h.full" (click)="openTab('barn')">
+            <img [src]="art.barn" alt="" /><span>Sell<em>{{ h.full ? 'Barn full!' : 'Barn ' + h.stored + '/' + h.capacity }}</em></span>
+          </button>
+          <button type="button" [class.on]="tab() === 'shop'" (click)="openTab('shop')"><img [src]="art.shop" alt="" />Tools</button>
+        </nav>
+      </section>
+    }
+
+    <!-- ============================== HOME ============================== -->
+    @if (screen() === 'home') {
+      <div class="banner">
+        <h2><span class="w1">Juragan</span> <span class="w2">Kebun</span></h2>
+        <p>Farm the hill, feed the buyers, get rich by sunset</p>
+      </div>
+      <div class="home-actions">
+        <button class="big" type="button" (click)="play()" [disabled]="!ready()">Open the market</button>
+        <div class="pair">
+          <button class="plain" type="button" (click)="openPanel('howto')">How to play</button>
+          <button class="plain" type="button" (click)="openPanel('board')">Leaderboard</button>
+        </div>
+        <p class="facts">
+          <span>{{ days }} days, {{ minutes }} minutes</span>
+          @if (store.best()) { <span>Your best: <b>{{ rupiah(store.best()) }}</b></span> }
+        </p>
+      </div>
+    }
+
+    <!-- =============================== END =============================== -->
+    @if (screen() === 'end' && summary(); as s) {
+      <section class="sheet-wrap">
+        <div class="sheet result">
+          <p class="over">{{ s.isBest ? 'New personal best!' : 'The market is closed' }}</p>
+          <p class="total">{{ rupiah(shownScore()) }}</p>
+          <h2>{{ s.rank.title }}</h2>
+          <p class="note">{{ s.rank.note }}</p>
+
+          <dl class="receipt">
+            <div><dt>Buyer sets ({{ s.stats.setsServed }})</dt><dd>{{ signed(s.stats.setIncome, '+') }}</dd></div>
+            <div><dt>Tips from buyers</dt><dd>{{ signed(s.stats.tipIncome, '+') }}</dd></div>
+            <div><dt>Sold from the barn</dt><dd>{{ signed(s.stats.marketIncome, '+') }}</dd></div>
+            <div><dt>Leftovers and monkeys</dt><dd>{{ signed(s.stats.otherIncome, '+') }}</dd></div>
+            <div><dt>Seeds</dt><dd class="minus">{{ signed(s.stats.seedSpend, '-') }}</dd></div>
+            <div><dt>Land and tools</dt><dd class="minus">{{ signed(s.stats.landSpend + s.stats.upgradeSpend, '-') }}</dd></div>
+            <div><dt>Clean-up ({{ s.stats.rotted }} gone bad)</dt><dd class="minus">{{ signed(s.stats.cleanSpend, '-') }}</dd></div>
+            <div><dt>Fines ({{ s.stats.setsMissed }} not served)</dt><dd class="minus">{{ signed(s.stats.fines, '-') }}</dd></div>
+            <div><dt>Longest streak</dt><dd>{{ s.stats.bestStreak }}</dd></div>
+          </dl>
+
+          @if (saving() === 'done') {
+            <p class="saved">Saved to the leaderboard.</p>
+          } @else {
+            <form class="save" (ngSubmit)="submit()">
+              <input name="player" [ngModel]="playerName()" (ngModelChange)="playerName.set($event)" maxlength="18" placeholder="Your name" aria-label="Your name" autocomplete="nickname" />
+              <button class="plain" type="submit" [disabled]="!playerName().trim() || saving() === 'busy'">{{ saving() === 'busy' ? 'Saving…' : 'Save score' }}</button>
+            </form>
+            @if (saving() === 'failed') {
+              <p class="problem">Could not reach the leaderboard. Your best is kept on this device; try again in a moment.</p>
+            }
+          }
+
+          <button class="big" type="button" (click)="play()">Play again</button>
+          <div class="pair">
+            <button class="plain" type="button" (click)="openPanel('board')">Leaderboard</button>
+            <button class="plain" type="button" (click)="goHome()">Title screen</button>
+          </div>
+        </div>
+      </section>
+    }
+
+    <!-- ============================== PANELS ============================== -->
+    @if (panel() === 'tour') {
+      <section class="tour" role="dialog" aria-modal="true" [attr.aria-label]="tour[stop()].title">
+        @if (spot(); as s) {
+          <div class="hole" [style.left.px]="s.hole.x" [style.top.px]="s.hole.y" [style.width.px]="s.hole.w" [style.height.px]="s.hole.h"></div>
+        }
+        <div class="tour-card" [class.placed]="spot()" [style.left.px]="spot()?.card?.x" [style.top.px]="spot()?.card?.y">
+          <h2>{{ tour[stop()].title }}</h2>
+          <p>{{ tour[stop()].text }}@if (tour[stop()].keys) {<span class="keys"> Keys <kbd>1</kbd> to <kbd>8</kbd> pick one too.</span>}</p>
+          <div class="tour-nav">
+            <button class="link" type="button" (click)="endTour()">Skip</button>
+            <span class="dots" aria-hidden="true">@for (t of tour; track $index) {<i [class.on]="$index === stop()"></i>}</span>
+            <button class="next" type="button" (click)="goToStop(stop() + 1)">{{ stop() === tour.length - 1 ? 'Done' : 'Next' }}</button>
+          </div>
+        </div>
+      </section>
+    } @else if (panel() !== 'none') {
+      <section class="sheet-wrap over-all" role="dialog" aria-modal="true">
+        @switch (panel()) {
+          @case ('pause') {
+            <div class="sheet small">
+              <h2>Paused</h2>
+              <button class="big" type="button" (click)="resume()">Keep farming</button>
+              <div class="pair">
+                <button class="plain" type="button" (click)="startTour()">Screen guide</button>
+                <button class="plain" type="button" (click)="openPanel('howto')">How to play</button>
+              </div>
+              <div class="pair">
+                <button class="plain" type="button" (click)="toggleMusic()" [attr.aria-pressed]="store.musicOn()">Music: {{ store.musicOn() ? 'on' : 'off' }}</button>
+                <button class="plain" type="button" (click)="toggleSound()" [attr.aria-pressed]="!soundOff()">Sound: {{ soundOff() ? 'off' : 'on' }}</button>
+              </div>
+              <button class="link" type="button" (click)="goHome()">End this run</button>
+            </div>
+          }
+          @case ('lesson') {
+            <div class="sheet small lesson">
+              @if (lesson() === 'full') {
+                <img class="hero" [src]="art.barn" alt="" />
+                <h2>The barn is full!</h2>
+                <p class="note">You can <b>sell straight from the barn</b>, no buyer needed. Tap a crop to sell one, or hold to sell more.</p>
+                <p class="note">Keep what your buyers ask for: they pay more, plus a tip.</p>
+              } @else {
+                @if (hud()?.news; as n) { <img class="hero" [src]="n.icon" alt="" /> }
+                <h2>Prices are moving!</h2>
+                @if (hud()?.news; as n) { <p class="note"><b>{{ n.name }}</b> sells for <b>{{ n.mult }} times</b> its normal price right now.</p> }
+                <ul class="legend">
+                  <li><span class="tag up"><b>12k</b></span> Above normal. A good time to sell.</li>
+                  <li><span class="tag down"><b>5k</b></span> Below normal. Wait if you can.</li>
+                </ul>
+                <p class="note">Every crop you sell from the barn lowers its price for a while, so sell a mix.</p>
+              }
+              <button class="big" type="button" (click)="closeLesson()">Show me the barn</button>
+            </div>
+          }
+          @case ('board') {
+            <div class="sheet">
+              <h2>Richest juragan</h2>
+              @if (board() === 'loading') {
+                <p class="note">Loading scores…</p>
+              } @else if (board() === 'failed') {
+                <p class="note">The leaderboard is not reachable right now.</p>
+                <button class="plain" type="button" (click)="loadBoard()">Try again</button>
+              } @else {
+                <ol class="board">
+                  @for (row of scores(); track $index) {
+                    <li><span class="place">{{ $index + 1 }}</span><span class="who">{{ row.player_name }}<small>{{ row.sets_served | number }} sets, streak {{ row.best_streak }}</small></span><b>{{ rupiah(row.score) }}</b></li>
+                  } @empty {
+                    <li class="none">No scores yet. Be the first!</li>
+                  }
+                </ol>
+              }
+              <button class="big" type="button" (click)="closePanel()">Close</button>
+            </div>
+          }
+          @case ('howto') {
+            <div class="sheet">
+              <h2>How to play</h2>
+              <ol class="steps">
+                <li><b>Plant.</b> Pick a seed, then tap or swipe across the soil. Its label says which part of the hill it likes: Coast, Slope or Highland. There it grows {{ terraceBonus }} faster.<span class="keys"> Keys <kbd>1</kbd> to <kbd>8</kbd> pick a seed.</span></li>
+                <li><b>Harvest.</b> The ring fills while a crop grows, then drains while it waits. If it empties, the crop rots and you pay to clear it.</li>
+                <li><b>Serve sets.</b> Buyers want all the parts of one dish. They pay far more than the barn price, and serving in a row raises it further. Be quick for a tip of up to {{ topTip }}.</li>
+                <li><b>Do not let them wait.</b> A buyer who leaves without the order costs you a fine of {{ fineShare }} of its price, and your streak.</li>
+                <li><b>Sell the rest from the barn.</b> Tap a crop in the barn to sell it at any time, no buyer needed. Prices move: ▲ is above normal, ▼ is below. Each sale lowers that price for a while.</li>
+                <li><b>Invest early.</b> Buy land and tools while there is time to earn it back. Only cash counts at the end.</li>
+              </ol>
+              <table class="almanac">
+                <thead><tr><th>Crop</th><th>Likes</th><th>Grows</th><th>Seed</th><th>Sells</th></tr></thead>
+                <tbody>
+                  @for (c of crops; track c.id) {
+                    <tr>
+                      <td><img [src]="c.icon" alt="" /><span>{{ c.name }}<small>{{ c.origin }}</small></span></td>
+                      <td><span class="land" [style.background]="c.terraceColor">{{ c.terraceName }}</span></td>
+                      <td>{{ c.grow }}s@if (c.harvests > 1) {<small>{{ c.harvests }} times</small>}</td>
+                      <td>{{ short(c.seed) }}</td>
+                      <td>{{ c.yield }} x {{ short(c.price) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <button class="big" type="button" (click)="closePanel()">{{ screen() === 'playing' ? 'Back' : 'Got it' }}</button>
+            </div>
+          }
+        }
+      </section>
+    }
+  </main>
+</div>

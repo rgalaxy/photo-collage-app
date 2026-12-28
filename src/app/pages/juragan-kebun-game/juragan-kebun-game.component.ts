@@ -1,0 +1,723 @@
+import {
+  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, PLATFORM_ID, computed, inject,
+  signal, viewChild,
+} from '@angular/core';
+import { DecimalPipe, isPlatformBrowser } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+
+import { GameShellComponent } from '../../shared/game-shell/game-shell.component';
+import { JuiceService } from '../../shared/juice/juice.service';
+import { SupabaseService } from '../../services/supabase.service';
+import { TERRACE_COLORS, buyerIcon, itemIcon, loadSprites, upgradeIcon } from './kebun-assets';
+import { KebunAudio } from './kebun-audio';
+import {
+  CROP, CROPS, CropId, DAY_NIGHT_SECONDS, GAME_SECONDS, MISS_FINE, NEWS_LINES, NEWS_SECONDS, RANKS, RUSH_BONUS,
+  TERRACE_BOOST, TERRACE_NAMES, TIP_MAX, Terrace, UPGRADE, UPGRADES, UpgradeId, percent, rupiah, short,
+} from './kebun-data';
+import { KebunRenderer, showcaseSim } from './kebun-renderer';
+import { KebunEvent, KebunSim, Refusal, RunStats } from './kebun-sim';
+import { KebunStore } from './kebun-store.service';
+import { Spotlight, TOUR, placeSpotlight } from './kebun-tour';
+
+type Screen = 'home' | 'playing' | 'end';
+type Panel = 'none' | 'howto' | 'board' | 'pause' | 'tour' | 'lesson';
+type Tab = 'seeds' | 'barn' | 'shop';
+/** Explained in a pop-up the first time it happens. */
+type Lesson = 'full' | 'market';
+
+interface Ticket {
+  id: number; slot: number; buyer: string; face: string; dish: string; bulk: boolean; price: number;
+  tip: number; fine: number; ready: boolean; left: number; urgent: boolean;
+  needs: { crop: CropId; icon: string; name: string; have: number; qty: number }[];
+}
+
+/** Everything the interface shows, copied from the rules ten times a second. */
+interface Hud {
+  cash: number; clock: string; left: number; day: number; night: boolean; rush: boolean; ending: boolean; streak: number; streakBonus: number;
+  stored: number; capacity: number; full: boolean; raining: boolean;
+  news: { icon: string; name: string; mult: number; left: number } | null;
+  tickets: (Ticket | null)[];
+  readyCount: number;
+  /** Whether the player owns a plot on each terrace. */
+  land: Record<Terrace, boolean>;
+  stock: { id: CropId; name: string; icon: string; qty: number; price: number; trend: number; change: string; wanted: boolean; hot: boolean }[];
+  tools: { id: UpgradeId; name: string; icon: string; level: number; max: number; price: number | null; effect: string; short: string; can: boolean }[];
+}
+
+interface Summary { score: number; rank: { title: string; note: string }; isBest: boolean; stats: RunStats }
+interface ScoreRow { player_name: string; score: number; sets_served: number; best_streak: number }
+/** What a buyer says on the way out, shown where their ticket was. */
+interface Farewell { happy: boolean; name: string; amount: string; extra: string }
+interface Notice { text: string; icon: string; tone: 'info' | 'warn' | 'good' }
+
+const REFUSALS: Partial<Record<Refusal, string>> = {
+  cash: 'Not enough money for that',
+  full: 'Barn full! Sell some crops first.',
+  missing: 'That set is not complete yet',
+};
+
+@Component({
+  selector: 'app-juragan-kebun-game',
+  standalone: true,
+  imports: [DecimalPipe, FormsModule, GameShellComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './juragan-kebun-game.component.html',
+  styleUrl: './juragan-kebun-game.component.scss',
+})
+export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
+  private zone = inject(NgZone);
+  private juice = inject(JuiceService);
+  private supabase = inject(SupabaseService);
+  protected store = inject(KebunStore);
+  private browser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  private stage = viewChild.required<ElementRef<HTMLElement>>('stage');
+  private field = viewChild.required<ElementRef<HTMLElement>>('field');
+  private canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
+  private skyCanvas = viewChild.required<ElementRef<HTMLCanvasElement>>('sky');
+
+  // ---- fixed data for the template
+  protected readonly crops = CROPS.map(c => ({ ...c, icon: itemIcon(c.id), terraceName: TERRACE_NAMES[c.terrace], terraceColor: TERRACE_COLORS[c.terrace] }));
+  protected readonly rupiah = rupiah;
+  protected readonly short = short;
+  protected readonly signed = (k: number, sign: '+' | '-'): string => (k ? sign + short(k) : '0');
+  protected readonly minutes = GAME_SECONDS / 60;
+  protected readonly days = Math.ceil(GAME_SECONDS / DAY_NIGHT_SECONDS);
+  protected readonly rushBonus = percent(RUSH_BONUS - 1);
+  protected readonly topTip = percent(TIP_MAX);
+  protected readonly fineShare = percent(MISS_FINE);
+  protected readonly tour = TOUR;
+  protected readonly terraceBonus = percent(TERRACE_BOOST - 1);
+  protected readonly art = { barn: upgradeIcon('lumbung'), seeds: upgradeIcon('bibit'), shop: upgradeIcon('gembor') };
+
+  // ---- interface state
+  protected ready = signal(false);
+  protected screen = signal<Screen>('home');
+  protected panel = signal<Panel>('none');
+  protected tab = signal<Tab>('seeds');
+  protected seed = signal<CropId>('bawang');
+  protected hud = signal<Hud | null>(null);
+  protected notice = signal<Notice | null>(null);
+  protected hint = signal('');
+  /** Which tour stop is showing, and where its spotlight and card go. */
+  protected stop = signal(0);
+  protected spot = signal<Spotlight | null>(null);
+  protected lesson = signal<Lesson>('full');
+  protected farewells = signal<(Farewell | null)[]>([null, null, null]);
+  /** The last loose sale: replays the little "+8k" over that crop. */
+  protected sold = signal<{ id: CropId; amount: number; n: number } | null>(null);
+  protected glow = signal(false);
+  protected summary = signal<Summary | null>(null);
+  protected shownScore = signal(0);
+  protected playerName = signal(this.store.playerName());
+  protected saving = signal<'idle' | 'busy' | 'done' | 'failed'>('idle');
+  protected board = signal<'loading' | 'ready' | 'failed'>('loading');
+  protected scores = signal<ScoreRow[]>([]);
+  protected soundOff = signal(this.juice.muted);
+  /** Small screens hide the site's top bar during a run to give the farm room. */
+  protected smallScreen = signal(false);
+  protected showShell = computed(() => !(this.screen() === 'playing' && this.smallScreen()));
+  protected seedInfo = computed(() => this.crops.find(c => c.id === this.seed())!);
+
+  private sim = new KebunSim();
+  private renderer: KebunRenderer | null = null;
+  private audio = new KebunAudio(() => this.juice.muted);
+  private frame = 0;
+  private lastFrame = 0;
+  private hudAge = 0;
+  private resizer: ResizeObserver | null = null;
+  private media: MediaQueryList | null = null;
+  private timers = new Map<string, number>();
+  private swipe: { mode: 'plant' | 'harvest'; done: Set<number>; stopped: boolean } | null = null;
+  private combo = 0;
+  private lastHarvest = 0;
+  private lastRefusal = 0;
+  private lessonAt = 0;
+  /** Where closing a panel leads: back to the pause menu if it was opened there. */
+  private returnTo: Panel = 'none';
+  private destroyed = false;
+
+  // --------------------------------------------------------------- lifecycle
+  ngAfterViewInit(): void {
+    if (!this.browser) return;
+    this.zone.runOutsideAngular(() => void this.setUp());
+    void this.loadBoard();
+  }
+
+  private async setUp(): Promise<void> {
+    this.media = matchMedia('(max-width: 899px), (max-height: 620px)');
+    this.media.addEventListener('change', this.onMedia);
+    this.zone.run(() => this.onMedia());
+
+    const [sprites] = await Promise.all([
+      loadSprites(),
+      document.fonts.load("20px 'Lemon'").catch(() => undefined),
+    ]);
+    if (this.destroyed) return;
+    this.renderer = new KebunRenderer(this.canvas().nativeElement, this.skyCanvas().nativeElement, sprites);
+    this.showBackdrop();
+    this.fit();
+    this.resizer = new ResizeObserver(() => this.fit());
+    this.resizer.observe(this.stage().nativeElement);
+    this.resizer.observe(this.field().nativeElement);
+
+    const field = this.field().nativeElement;
+    field.addEventListener('pointerdown', this.onDown);
+    field.addEventListener('pointermove', this.onMove);
+    field.addEventListener('pointerup', this.onUp);
+    field.addEventListener('pointercancel', this.onUp);
+    document.addEventListener('visibilitychange', this.onHide);
+    document.addEventListener('keydown', this.onKey);
+    this.lastFrame = performance.now();
+    this.frame = requestAnimationFrame(this.loop);
+    this.zone.run(() => this.ready.set(true));
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    if (!this.browser) return;
+    cancelAnimationFrame(this.frame);
+    this.resizer?.disconnect();
+    this.media?.removeEventListener('change', this.onMedia);
+    document.removeEventListener('visibilitychange', this.onHide);
+    document.removeEventListener('keydown', this.onKey);
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.stopSelling();
+    this.audio.destroy();
+  }
+
+  private onMedia = (): void => this.zone.run(() => this.smallScreen.set(!!this.media?.matches));
+  private onHide = (): void => {
+    if (document.hidden && this.screen() === 'playing' && this.panel() === 'none') this.zone.run(() => this.pause());
+  };
+  private onKey = (e: KeyboardEvent): void => {
+    // Keys 1 to 8 pick a seed. The key's position is used, so it also works on
+    // keyboards that need Shift for digits.
+    const digit = /^(?:Digit|Numpad)([1-8])$/.exec(e.code)?.[1];
+    if (digit && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && this.screen() === 'playing' && this.panel() === 'none') {
+      this.zone.run(() => {
+        this.openTab('seeds', true);
+        this.pickSeed(CROPS[+digit - 1].id);
+      });
+      return;
+    }
+    if (e.key !== 'Escape') return;
+    this.zone.run(() => {
+      if (this.panel() === 'pause') this.resume();
+      else if (this.panel() === 'tour') this.endTour();
+      else if (this.panel() !== 'none') this.closePanel();
+      else if (this.screen() === 'playing') this.pause();
+    });
+  };
+
+  private fit(): void {
+    const stage = this.stage().nativeElement.getBoundingClientRect();
+    const field = this.field().nativeElement.getBoundingClientRect();
+    if (!stage.width || !field.width) return;
+    this.renderer?.resize(stage.width, stage.height, {
+      x: field.left - stage.left, y: field.top - stage.top, w: field.width, h: field.height,
+    });
+  }
+
+  private showBackdrop(): void {
+    if (!this.renderer) return;
+    this.renderer.showMarkers = false;
+    this.renderer.setSim(showcaseSim());
+    this.renderer.refreshGround();
+  }
+
+  // --------------------------------------------------------------------- run
+  protected play(): void {
+    if (!this.renderer) return;
+    this.sim = new KebunSim();
+    this.renderer.setSim(this.sim);
+    this.renderer.showMarkers = true;
+    this.renderer.refreshGround();
+    this.pickSeed('bawang');
+    this.tab.set('seeds');
+    this.summary.set(null);
+    this.saving.set('idle');
+    this.notice.set(null);
+    this.panel.set('none');
+    this.farewells.set([null, null, null]);
+    this.sold.set(null);
+    this.combo = 0;
+    this.screen.set('playing');
+    // The first buyer is there from the start, also behind the tour.
+    this.sim.update(0.05);
+    this.flush();
+    this.audio.gong();
+    if (this.store.musicOn()) this.audio.startMusic();
+    if (this.store.toured()) this.say({ text: 'The market is open!', icon: this.art.barn, tone: 'good' });
+    else this.startTour();
+    this.lastFrame = performance.now();
+  }
+
+  private loop = (now: number): void => {
+    this.frame = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.25, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    if (this.screen() === 'playing' && this.panel() === 'none') {
+      this.sim.update(dt);
+      const had = this.sim.events.length > 0;
+      if (had) this.zone.run(() => this.react());
+      this.hudAge += dt;
+      if (had || this.hudAge > 0.1) {
+        this.hudAge = 0;
+        this.zone.run(() => this.syncHud());
+      }
+    }
+    if (this.panel() === 'tour') this.aimSpotlight();
+    this.renderer?.draw(this.screen() === 'playing' && this.panel() !== 'none' ? 0 : dt);
+  };
+
+  protected pause(): void {
+    this.stopSelling();
+    this.swipe = null;
+    this.panel.set('pause');
+    this.audio.stopMusic();
+  }
+
+  protected resume(): void {
+    this.panel.set('none');
+    this.lastFrame = performance.now();
+    if (this.store.musicOn()) this.audio.startMusic();
+  }
+
+  protected goHome(): void {
+    this.audio.stopMusic();
+    this.stopSelling();
+    this.panel.set('none');
+    this.notice.set(null);
+    this.screen.set('home');
+    this.showBackdrop();
+  }
+
+  // ------------------------------------------------------------------- guidance
+  protected startTour(): void {
+    this.returnTo = this.panel() === 'pause' ? 'pause' : 'none';
+    this.stopSelling();
+    this.spot.set(null);
+    this.panel.set('tour');
+    this.goToStop(0);
+  }
+
+  protected goToStop(index: number): void {
+    if (index >= TOUR.length) return this.endTour();
+    this.stop.set(index);
+    const { tab } = TOUR[index];
+    if (tab) this.openTab(tab, true);
+  }
+
+  protected endTour(): void {
+    this.store.setToured();
+    this.openTab('seeds', true);
+    this.panel.set(this.returnTo);
+    this.spot.set(null);
+    if (this.returnTo === 'none') this.say({ text: 'The market is open!', icon: this.art.barn, tone: 'good' });
+  }
+
+  /** Follow the highlighted part of the screen, also while the layout changes. */
+  private aimSpotlight(): void {
+    const next = placeSpotlight(this.stage().nativeElement, TOUR[this.stop()].targets);
+    if (next && JSON.stringify(next) !== JSON.stringify(this.spot())) this.zone.run(() => this.spot.set(next));
+  }
+
+  /** Stop the game once to explain something, the first time it matters. */
+  private teach(lesson: Lesson): boolean {
+    if (this.panel() !== 'none' || !this.store.firstTime(lesson)) return false;
+    this.stopSelling();
+    this.notice.set(null);
+    this.lesson.set(lesson);
+    this.lessonAt = performance.now();
+    this.openPanel('lesson');
+    return true;
+  }
+
+  protected closeLesson(): void {
+    // The pop-up appears in the middle of quick tapping: ignore a stray tap.
+    if (performance.now() - this.lessonAt < 500) return;
+    this.closePanel();
+    this.openTab('barn', true);
+    this.glow.set(true);
+    this.later('glow', 3600, () => this.glow.set(false));
+  }
+
+  private barnFull(): void {
+    this.renderer?.alarmBarn();
+    this.openTab('barn', true);
+    if (!this.teach('full')) this.say({ text: REFUSALS.full!, icon: this.art.barn, tone: 'warn' });
+  }
+
+  private finish(): void {
+    this.stopSelling();
+    this.audio.stopMusic();
+    this.audio.gong();
+    this.renderer!.showMarkers = false;
+    const score = this.sim.cash;
+    const isBest = this.store.recordRun(score);
+    const rank = RANKS.find(r => score >= r.min)!;
+    this.notice.set(null);
+    this.summary.set({ score, rank, isBest, stats: this.sim.stats });
+    this.screen.set('end');
+    this.countUp(score);
+    this.later('cheer', 900, () => {
+      this.audio.run([0, 2, 4, 5, 7], 0.11);
+      if (isBest) this.juice.confetti(110);
+    });
+  }
+
+  /** Roll the final amount up like a cash register. */
+  private countUp(score: number): void {
+    const start = performance.now();
+    const tick = (): void => {
+      const t = Math.min(1, (performance.now() - start) / 1300);
+      this.shownScore.set(Math.round(score * (1 - (1 - t) ** 3)));
+      if (t < 1 && this.screen() === 'end') this.later('count', 33, tick);
+    };
+    tick();
+  }
+
+  // ------------------------------------------------------------- field input
+  private onDown = (e: PointerEvent): void => {
+    if (this.screen() !== 'playing' || this.panel() !== 'none' || !this.renderer) return;
+    const [x, y] = this.local(e);
+    const id = this.renderer.plotAt(x, y);
+    this.field().nativeElement.setPointerCapture(e.pointerId);
+    this.zone.run(() => {
+      if (id === null) {
+        const place = this.renderer!.landmarkAt(x, y);
+        if (place) this.openTab(place);
+        return;
+      }
+      this.tapPlot(id);
+    });
+  };
+
+  private onMove = (e: PointerEvent): void => {
+    if (!this.swipe || this.swipe.stopped || !this.renderer || this.panel() !== 'none') return;
+    const points = e.getCoalescedEvents?.() ?? [];
+    for (const p of points.length ? points : [e]) {
+      const id = this.renderer.plotAt(...this.local(p));
+      if (id === null || this.swipe.done.has(id)) continue;
+      const wanted = this.swipe.mode === 'plant' ? 'empty' : 'ripe';
+      if (this.sim.plots[id].state === wanted) this.zone.run(() => this.swipeOver(id));
+    }
+  };
+
+  private onUp = (): void => { this.swipe = null; };
+
+  private local(e: PointerEvent): [number, number] {
+    const box = this.stage().nativeElement.getBoundingClientRect();
+    return [e.clientX - box.left, e.clientY - box.top];
+  }
+
+  private tapPlot(id: number): void {
+    const p = this.sim.plots[id];
+    if (this.sim.monkey?.plot === id) {
+      this.sim.shoo();
+    } else if (p.state === 'empty' || p.state === 'ripe') {
+      // A tap can turn into a swipe that keeps planting or harvesting.
+      this.swipe = { mode: p.state === 'empty' ? 'plant' : 'harvest', done: new Set(), stopped: false };
+      this.swipeOver(id);
+    } else if (p.state === 'rotten') {
+      this.check(this.sim.clean(id));
+    } else if (p.state === 'locked') {
+      this.check(this.sim.unlock(id));
+    } else if (p.crop) {
+      const wait = Math.ceil((p.need - p.grown) / this.sim.growSpeed(p.crop, p));
+      this.renderer?.float(id, `${wait}s`, '#fff16b', 15);
+      this.renderer?.pop(id);
+    }
+  }
+
+  private swipeOver(id: number): void {
+    const swipe = this.swipe!;
+    swipe.done.add(id);
+    const result = swipe.mode === 'plant' ? this.sim.plant(id, this.seed()) : this.sim.harvest(id);
+    if (!this.check(result)) swipe.stopped = true;
+  }
+
+  /** Explain a refused action, without repeating it on every tap. */
+  private check(result: { ok: true } | { ok: false; why: Refusal }): boolean {
+    if (result.ok) return true;
+    const text = REFUSALS[result.why];
+    const now = performance.now();
+    if (text && now - this.lastRefusal > 700) {
+      this.lastRefusal = now;
+      this.audio.thud();
+      if (result.why === 'full') this.barnFull();
+      else this.say({ text, icon: '', tone: 'warn' }, 2600);
+    }
+    return false;
+  }
+
+  // ----------------------------------------------------------------- actions
+  protected openTab(tab: Tab, quiet = false): void {
+    if (this.tab() !== tab && !quiet) this.audio.pluck(3, 0, 0.04);
+    this.tab.set(tab);
+  }
+
+  protected pickSeed(id: CropId): void {
+    this.seed.set(id);
+    this.renderer?.select(id);
+    if (this.screen() === 'playing') this.audio.pluck(CROPS.findIndex(c => c.id === id), 0, 0.045);
+  }
+
+  protected serve(ticket: Ticket, e: Event): void {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!this.check(this.sim.serve(ticket.slot))) return;
+    this.juice.burst(box.left + box.width / 2, box.top + box.height / 2, {
+      count: 26, colors: ['#ffd21f', '#ffffff', '#ff8a1f', '#12a150'], power: 8,
+    });
+    this.flush();
+  }
+
+  protected buy(id: UpgradeId): void {
+    if (this.check(this.sim.buy(id))) this.flush();
+  }
+
+  /** Tap sells one; holding keeps selling. */
+  protected startSelling(id: CropId, e?: PointerEvent): void {
+    if (e && e.button !== 0) return;
+    this.stopSelling();
+    const sellOne = (): boolean => {
+      if (this.screen() !== 'playing' || this.panel() !== 'none') return false;
+      const sold = this.sim.sell(id, 1).ok;
+      if (sold) this.flush();
+      return sold;
+    };
+    if (!sellOne()) return;
+    const again = (): void => {
+      if (sellOne()) this.later('sell', 95, again);
+    };
+    if (e) this.later('sell', 380, again);
+  }
+
+  protected stopSelling(): void {
+    clearTimeout(this.timers.get('sell'));
+  }
+
+  private flush(): void {
+    this.react();
+    this.syncHud();
+  }
+
+  // ------------------------------------------------------------- reactions
+  /** Turn what just happened in the rules into sound, motion and messages. */
+  private react(): void {
+    const events = this.sim.events.splice(0);
+    for (const e of events) this.reactTo(e);
+  }
+
+  private reactTo(e: KebunEvent): void {
+    const r = this.renderer!;
+    switch (e.type) {
+      case 'plant':
+        r.pop(e.plot);
+        this.audio.pluck(0, 0, 0.05);
+        break;
+      case 'ripe':
+        r.pop(e.plot);
+        break;
+      case 'harvest': {
+        const now = performance.now();
+        this.combo = now - this.lastHarvest < 900 ? Math.min(this.combo + 1, 10) : 0;
+        this.lastHarvest = now;
+        this.audio.pluck(2 + this.combo);
+        r.pop(e.plot);
+        r.fly(e.plot, e.crop, e.amount);
+        r.float(e.plot, `+${e.amount}${e.bonus ? ' bonus!' : ''}`, e.bonus ? '#ffd21f' : '#ffffff');
+        if (e.lost) r.float(e.plot, `${e.lost} did not fit!`, '#ffb0a8', 15, 26);
+        if (this.sim.stored >= this.sim.capacity) this.barnFull();
+        break;
+      }
+      case 'rot':
+        r.pop(e.plot);
+        this.audio.thud();
+        r.float(e.plot, 'Gone bad!', '#ffb0a8', 14);
+        break;
+      case 'clean':
+        this.audio.pluck(1);
+        r.float(e.plot, e.amount ? `-${short(e.amount)}` : 'Composted!', e.amount ? '#ffb0a8' : '#d9ff8a');
+        break;
+      case 'unlock':
+        r.refreshGround();
+        r.pop(e.plot);
+        r.float(e.plot, 'New land!', '#fff16b');
+        this.audio.run([0, 2, 4]);
+        break;
+      case 'monkey':
+        this.audio.run([6, 3, 6], 0.07);
+        this.say({ text: 'A monkey is after your crops!', icon: 'assets/images/juragan-kebun/props/monkey.svg', tone: 'warn' }, 3200);
+        break;
+      case 'shoo':
+        this.audio.run([4, 7], 0.06);
+        r.float(e.plot, `+${short(e.amount)}`, '#ffd21f');
+        break;
+      case 'stolen':
+        this.audio.thud();
+        r.float(e.plot, 'Stolen!', '#ffb0a8');
+        break;
+      case 'sell':
+        this.audio.pluck(5, 0, 0.05);
+        this.sold.set({ id: e.crop, amount: e.amount, n: (this.sold()?.n ?? 0) + 1 });
+        break;
+      case 'serve':
+        this.audio.run([2, 4, 5, 7].map(s => s + Math.min(e.streak - 1, 3)), 0.07);
+        if (!this.store.learned()) this.store.setLearned();
+        this.sayGoodbye(e.slot, { happy: true, name: e.order.name, amount: `+${short(e.amount)}`, extra: `tip +${short(e.tip)}` });
+        break;
+      case 'order':
+        this.audio.pluck(4, 0, 0.03);
+        break;
+      case 'expired':
+        this.audio.thud();
+        this.sayGoodbye(e.slot, { happy: false, name: e.order.name, amount: e.fine ? `-${short(e.fine)}` : '', extra: 'left angry' });
+        this.say({
+          text: `${e.order.name} waited too long. ${e.fine ? `Fine: ${short(e.fine)}` : 'Your streak is gone'}`,
+          icon: buyerIcon(e.order.buyer.id), tone: 'warn',
+        });
+        break;
+      case 'upgrade':
+        this.audio.run([0, 2, 4, 5], 0.07);
+        this.say({ text: UPGRADE[e.id].effect(e.level), icon: upgradeIcon(e.id), tone: 'good' }, 3200);
+        break;
+      case 'news':
+        this.audio.run([7, 5, 7], 0.1);
+        if (!this.teach('market')) this.say({ text: `${NEWS_LINES[e.crop]} Price x${e.mult}`, icon: itemIcon(e.crop), tone: 'info' });
+        break;
+      case 'rain':
+        this.say({ text: 'Rain! Everything grows faster', icon: upgradeIcon('gembor'), tone: 'info' });
+        break;
+      case 'rush':
+        this.audio.hurry();
+        this.audio.run([5, 7, 9], 0.12);
+        this.say({ text: `Last minute! Buyers pay ${this.rushBonus} more`, icon: this.art.barn, tone: 'good' });
+        break;
+      case 'end':
+        this.finish();
+        break;
+    }
+  }
+
+  private sayGoodbye(slot: number, farewell: Farewell): void {
+    const put = (f: Farewell | null): void => this.farewells.update(all => all.map((old, i) => (i === slot ? f : old)));
+    put(farewell);
+    this.later(`bye-${slot}`, 3000, () => put(null));
+  }
+
+  private say(notice: Notice, ms = 4500): void {
+    this.notice.set(notice);
+    this.later('notice', ms, () => this.notice.set(null));
+  }
+
+  private later(name: string, ms: number, run: () => void): void {
+    clearTimeout(this.timers.get(name));
+    this.timers.set(name, window.setTimeout(() => {
+      if (!this.destroyed) this.zone.run(run);
+    }, ms));
+  }
+
+  // --------------------------------------------------------------------- hud
+  private syncHud(): void {
+    const s = this.sim;
+    const left = Math.ceil(s.timeLeft);
+    const phase = (s.time % DAY_NIGHT_SECONDS) / DAY_NIGHT_SECONDS;
+    const wanted = new Set(s.orders.flatMap(o => o?.needs.map(n => n.crop) ?? []));
+    const tickets = s.orders.map((o, slot): Ticket | null => o && {
+      id: o.id, slot, buyer: o.name, face: buyerIcon(o.buyer.id), dish: o.dish.name, bulk: o.bulk,
+      price: s.orderPrice(o), tip: s.tipFor(o), fine: s.fineFor(o), ready: s.canServe(o), left: o.left / o.patience, urgent: o.left < 12,
+      needs: o.needs.map(n => ({ ...n, icon: itemIcon(n.crop), name: CROP[n.crop].name, have: Math.min(n.qty, s.barn[n.crop]) })),
+    });
+    this.hud.set({
+      cash: s.cash, clock: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`,
+      left: s.timeLeft / GAME_SECONDS, day: Math.floor(s.time / DAY_NIGHT_SECONDS) + 1,
+      night: phase > 0.6 && phase < 0.96, rush: s.rush, ending: left <= 10, streak: s.streak, streakBonus: Math.round((s.streakBonus - 1) * 100),
+      stored: s.stored, capacity: s.capacity, full: s.stored >= s.capacity, raining: s.rainLeft > 0,
+      news: s.news && { icon: itemIcon(s.news.crop), name: CROP[s.news.crop].name, mult: s.news.mult, left: s.news.left / NEWS_SECONDS },
+      land: ([0, 1, 2] as const).reduce((own, t) => ({ ...own, [t]: s.plots.some(p => p.terrace === t && p.state !== 'locked') }), {} as Record<Terrace, boolean>),
+      tickets, readyCount: tickets.filter(t => t?.ready).length,
+      stock: CROPS.map(c => {
+        const price = s.marketPrice(c.id);
+        // Compared with this crop's normal price.
+        const level = price / (c.price * s.priceBonus);
+        return {
+          id: c.id, name: c.name, icon: itemIcon(c.id), qty: s.barn[c.id], price,
+          trend: level >= 1.08 ? 1 : level <= 0.88 ? -1 : 0,
+          change: `${level < 1 ? '▼' : '▲'}${level >= 2 ? `x${level.toFixed(1)}` : percent(Math.abs(level - 1))}`,
+          wanted: wanted.has(c.id), hot: s.news?.crop === c.id,
+        };
+      }),
+      tools: UPGRADES.map(u => {
+        const level = s.levels[u.id];
+        const price = s.upgradePrice(u.id);
+        const next = Math.min(level + 1, u.costs.length);
+        return {
+          id: u.id, name: u.name, icon: upgradeIcon(u.id), level, max: u.costs.length, price,
+          effect: u.effect(next), short: u.short(next), can: price !== null && s.cash >= price,
+        };
+      }),
+    });
+    this.hint.set(this.store.learned() ? '' : this.nextHint());
+  }
+
+  /** First-run coaching: one line about the next useful thing to do. */
+  private nextHint(): string {
+    const s = this.sim;
+    if (s.orders.some(o => o && s.canServe(o))) return 'A set is ready! Tap the green ticket to serve it.';
+    if (s.stored >= s.capacity) return 'The barn is full. Tap a crop in the barn to sell it.';
+    if (s.plots.some(p => p.state === 'rotten')) return 'That crop went bad. Tap it to pay for the clean-up.';
+    if (s.plots.some(p => p.state === 'ripe')) return 'Ready! Tap or swipe to harvest before the ring runs out.';
+    if (s.plots.some(p => p.state === 'empty')) {
+      return s.stats.harvested ? 'Check what the buyers want, then plant that.' : 'Pick a seed below, then swipe across the brown soil.';
+    }
+    return 'Each seed shows its favourite part of the hill. It grows faster there.';
+  }
+
+  // ------------------------------------------------------- panels, sound, board
+  protected openPanel(panel: Panel): void {
+    this.returnTo = this.panel() === 'pause' ? 'pause' : 'none';
+    this.panel.set(panel);
+    if (panel === 'board') void this.loadBoard();
+  }
+
+  protected closePanel(): void { this.panel.set(this.returnTo); }
+
+  protected toggleMusic(): void {
+    const on = !this.store.musicOn();
+    this.store.setMusic(on);
+    if (!on) this.audio.stopMusic();
+  }
+
+  protected toggleSound(): void { this.soundOff.set(this.juice.toggleMute()); }
+
+  protected async loadBoard(): Promise<void> {
+    this.board.set('loading');
+    try {
+      this.scores.set(((await this.supabase.getJuraganKebunHighScores(10)) as ScoreRow[] | null) ?? []);
+      this.board.set('ready');
+    } catch {
+      this.board.set('failed');
+    }
+  }
+
+  protected async submit(): Promise<void> {
+    const name = this.playerName().trim();
+    const done = this.summary();
+    if (!name || !done || this.saving() === 'busy' || this.saving() === 'done') return;
+    this.saving.set('busy');
+    this.store.setPlayerName(name);
+    try {
+      await this.supabase.insertJuraganKebunScore({
+        playerName: name, score: done.score, setsServed: done.stats.setsServed,
+        bestStreak: done.stats.bestStreak, cropsHarvested: done.stats.harvested,
+      });
+      this.saving.set('done');
+      this.juice.confetti(50);
+      await this.loadBoard();
+    } catch {
+      this.saving.set('failed');
+    }
+  }
+}

@@ -1,0 +1,3 @@
+Lemon — Copyright 2011 The Lemon Project Authors. Licensed under the SIL Open Font License 1.1.
+Source: https://fonts.google.com/specimen/Lemon
+Regular weight (latin subset, woff2).
