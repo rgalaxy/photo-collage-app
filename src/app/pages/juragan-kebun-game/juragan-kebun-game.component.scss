@@ -66,6 +66,7 @@ h2, p, ol, dl, dd { margin: 0; padding: 0; }
   font-size: 0.85rem;
   font-weight: 600;
   white-space: nowrap;
+  &:disabled { opacity: 0.45; cursor: default; }
 }
 
 // ---------------------------------------------------------------- the stage
@@ -173,6 +174,7 @@ h2, p, ol, dl, dd { margin: 0; padding: 0; }
   border-radius: 50%;
   svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; }
   &:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+  &:disabled { opacity: 0.45; cursor: default; }
 }
 
 // ------------------------------------------------------------------ tickets
@@ -763,6 +765,21 @@ kbd {
   overflow: auto;
   background: rgba(29, 27, 74, 0.5);
   &.over-all { z-index: 6; }
+  // Closed like a market stall: a pause must not be a chance to study the farm.
+  &.curtain { background: repeating-linear-gradient(90deg, #35327a 0 44px, #2d2a6b 44px 88px); }
+}
+.get-ready {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  color: #fff;
+  p { font: 1.7rem/1 'Lemon', sans-serif; }
+  b { font: 8rem/1 'Lemon', sans-serif; color: var(--yellow); animation: warn 0.3s cubic-bezier(0.2, 1.6, 0.5, 1); }
+}
+// The screen guide during a pause: the places stay visible, the orders do not.
+.veiled {
+  .ticket > * { visibility: hidden; }
+  .status { visibility: hidden; }
 }
 .sheet {
   position: relative;

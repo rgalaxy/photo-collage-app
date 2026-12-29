@@ -2,12 +2,12 @@
   @if (showShell()) {
     <app-game-shell title="Juragan Kebun">
       @if (screen() === 'playing') {
-        <button shellActions class="shell-btn" type="button" (click)="pause()">Pause</button>
+        <button shellActions class="shell-btn" type="button" [disabled]="!!hud()?.rumble" (click)="pause()">Pause</button>
       }
     </app-game-shell>
   }
 
-  <main #stage class="stage">
+  <main #stage class="stage" [class.veiled]="veiled()">
     <canvas #sky class="layer" aria-hidden="true"></canvas>
     <canvas #canvas class="layer" aria-hidden="true"></canvas>
 
@@ -20,7 +20,8 @@
 
     <!-- ============================ PLAYING ============================ -->
     @if (screen() === 'playing' && hud(); as h) {
-      <div class="topbar">
+      <!-- "inert": while a panel is open, the keyboard cannot reach what lies behind it either -->
+      <div class="topbar" [attr.inert]="asleep() ? '' : null">
         <div class="purse" [attr.aria-label]="'Your money: ' + rupiah(h.cash)">
           <span class="coin" aria-hidden="true">Rp</span>{{ smallScreen() ? short(h.cash) : rupiah(h.cash).slice(3) }}
         </div>
@@ -36,13 +37,13 @@
           <span><b>{{ h.evening ? 'Evening' : h.clock }}</b><small>Day {{ h.day }} of {{ days }}</small></span>
           <i [style.transform]="'scaleX(' + h.left + ')'"></i>
         </div>
-        <button class="round" type="button" (click)="pause()" aria-label="Pause">
+        <button class="round" type="button" [disabled]="!!h.rumble" (click)="pause()" aria-label="Pause">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
         </button>
       </div>
 
       @if (h.evening) {
-      <section class="evening" aria-label="Evening">
+      <section class="evening" aria-label="Evening" [attr.inert]="asleep() ? '' : null">
         <div>
           <h2>Good evening!</h2>
           <p><b>{{ signed(h.today.earned, '+') }}</b> today, {{ h.today.served }} {{ h.today.served === 1 ? 'buyer' : 'buyers' }}</p>
@@ -51,7 +52,7 @@
         <button class="big" type="button" (click)="startDay()">Start day {{ h.day + 1 }}</button>
       </section>
       } @else {
-      <section class="orders" aria-label="Buyers">
+      <section class="orders" aria-label="Buyers" [attr.inert]="asleep() ? '' : null">
         @for (t of h.tickets; track t?.id ?? -$index) {
           @if (t) {
             <button
@@ -87,7 +88,7 @@
       </section>
       }
 
-      <div class="status">
+      <div class="status" [attr.inert]="asleep() ? '' : null">
         @if (h.streak > 1) {
           <span class="chip streak">Laris manis! <b>+{{ h.streakBonus }}%</b></span>
         }
@@ -99,7 +100,7 @@
         @if (h.rush) { <span class="chip rush">Closing rush <b>+{{ rushBonus }}</b></span> }
       </div>
 
-      <!-- Lies over tickets or seeds, never over the farm: there are two seconds to harvest -->
+      <!-- Lies over tickets or seeds, never over the farm: there are only a few seconds to harvest -->
       @if (h.rumble; as v) {
         <div class="eruption" role="alert">
           <img [src]="art.volcano" alt="" />
@@ -118,14 +119,14 @@
         }
       </div>
 
-      <section class="dock">
+      <section class="dock" [attr.inert]="asleep() ? '' : null">
         <div class="panel seeds" [class.open]="tab() === 'seeds'">
           <h2>Seeds</h2>
           <div class="cards">
             @for (c of crops; track c.id; let i = $index) {
               <button
                 class="card" type="button" [class.on]="seed() === c.id" [class.poor]="h.cash < c.seed" [style.--land]="c.terraceColor"
-                (click)="pickSeed(c.id)" [attr.aria-pressed]="seed() === c.id" [attr.aria-keyshortcuts]="i + 1"
+                (click)="tapSeed(c.id)" [attr.aria-pressed]="seed() === c.id" [attr.aria-keyshortcuts]="i + 1"
                 [attr.aria-label]="c.name + ' seed, ' + rupiah(c.seed) + ', grows best on the ' + c.terraceName"
               >
                 <img [src]="c.icon" alt="" />
@@ -329,11 +330,12 @@
         </div>
       </section>
     } @else if (panel() !== 'none') {
-      <section class="sheet-wrap over-all" role="dialog" aria-modal="true">
+      <section class="sheet-wrap over-all" [class.curtain]="curtain()" role="dialog" aria-modal="true">
         @switch (panel()) {
           @case ('pause') {
             <div class="sheet small">
               <h2>Paused</h2>
+              <p class="note">The farm waits behind the curtain.</p>
               <button class="big" type="button" (click)="resume()">Keep farming</button>
               <div class="pair">
                 <button class="plain" type="button" (click)="startTour()">Screen guide</button>
@@ -344,6 +346,12 @@
                 <button class="plain" type="button" (click)="toggleSound()" [attr.aria-pressed]="!soundOff()">Sound: {{ soundOff() ? 'off' : 'on' }}</button>
               </div>
               <button class="link" type="button" (click)="goHome()">Quit without saving</button>
+            </div>
+          }
+          @case ('ready') {
+            <div class="get-ready" role="status">
+              <p>Get ready!</p>
+              @for (n of [countdown()]; track n) { <b>{{ n }}</b> }
             </div>
           }
           @case ('lesson') {

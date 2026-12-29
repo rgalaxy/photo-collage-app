@@ -94,14 +94,15 @@ export class KebunAudio {
 
   destroy(): void {
     this.stopMusic();
-    void this.ctx?.close();
+    this.ctx?.close().catch(() => undefined);
     this.ctx = null;
   }
 
   private context(): AudioContext | null {
     try {
       this.ctx ??= new AudioContext();
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      // It also fails when the page closes first, and that is fine.
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => undefined);
       return this.ctx;
     } catch {
       return null;

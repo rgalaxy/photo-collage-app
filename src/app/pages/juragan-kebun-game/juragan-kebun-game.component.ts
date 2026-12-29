@@ -22,8 +22,11 @@ import { KebunStore } from './kebun-store.service';
 import { Spotlight, TOUR, placeSpotlight } from './kebun-tour';
 
 type Screen = 'home' | 'playing' | 'end';
-/** 'full': the game waits, with the barn lit up, while the player makes room. */
-type Panel = 'none' | 'howto' | 'board' | 'pause' | 'tour' | 'lesson' | 'full';
+/**
+ * 'full': the game waits, with the barn lit up, while the player makes room.
+ * 'ready': the short countdown between the pause menu and the game.
+ */
+type Panel = 'none' | 'howto' | 'board' | 'pause' | 'ready' | 'tour' | 'lesson' | 'full';
 type Tab = 'seeds' | 'barn' | 'shop';
 /** The two halves of the shop: things for the farm, and people. */
 type Shelf = 'tools' | 'helpers';
@@ -60,6 +63,9 @@ interface Summary { score: number; rank: { title: string; note: string }; isBest
 /** What a buyer says on the way out, shown where their ticket was. */
 interface Farewell { happy: boolean; name: string; amount: string; extra: string }
 interface Notice { text: string; icon: string; tone: 'info' | 'warn' | 'good' }
+
+/** Seconds counted down before a paused game goes on. */
+const GET_READY = 3;
 
 const REFUSALS: Partial<Record<Refusal, string>> = {
   cash: 'Not enough money for that',
@@ -116,6 +122,13 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   protected shelf = signal<Shelf>('tools');
   protected seed = signal<CropId>('bawang');
   protected hud = signal<Hud | null>(null);
+  /** The clock stands still and nothing behind the panel may be used, by mouse or by keyboard. */
+  protected asleep = computed(() => this.panel() !== 'none' && this.panel() !== 'full');
+  /** A pause closes the curtain, so it gives no extra time to study the farm and the buyers. */
+  protected curtain = computed(() => this.screen() === 'playing' && ['pause', 'ready', 'howto', 'board'].includes(this.panel()));
+  /** The screen guide, opened from the pause menu, shows the farm without crops and orders. */
+  protected veiled = signal(false);
+  protected countdown = signal(0);
   protected notice = signal<Notice | null>(null);
   protected hint = signal('');
   /** Which tour stop is showing, and where its spotlight and card go. */
@@ -221,7 +234,17 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   private onMedia = (): void => this.zone.run(() => this.smallScreen.set(!!this.media?.matches));
   private onOnline = (): void => void this.sendRuns();
   private onHide = (): void => {
-    if (document.hidden && this.screen() === 'playing' && this.panel() === 'none') this.zone.run(() => this.pause());
+    if (!document.hidden || this.screen() !== 'playing') return;
+    this.zone.run(() => {
+      if (this.panel() === 'ready') this.panel.set('pause');
+      if (this.panel() !== 'none') return;
+      // Leaving the page does not hold the volcano back.
+      if (this.sim.rumble) {
+        this.sim.update(this.sim.rumble + 0.1);
+        this.flush();
+      }
+      this.pause();
+    });
   };
   private onKey = (e: KeyboardEvent): void => {
     // Keys 1 to 8 pick a seed. The key's position is used, so it also works on
@@ -237,6 +260,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (e.key !== 'Escape') return;
     this.zone.run(() => {
       if (this.panel() === 'pause') this.resume();
+      else if (this.panel() === 'ready') this.panel.set('pause');
       else if (this.panel() === 'tour') this.endTour();
       else if (this.panel() !== 'none') this.closePanel();
       else if (this.screen() === 'playing') this.pause();
@@ -320,13 +344,30 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   };
 
   protected pause(): void {
+    // Not while the volcano gives its warning: those seconds are all there is.
+    if (this.asleep() || this.sim.rumble) return;
     this.stopSelling();
     this.swipe = null;
     this.panel.set('pause');
     this.audio.stopMusic();
   }
 
+  /** Count down behind the curtain, then go on. In the evening there is no rush to prepare for. */
   protected resume(): void {
+    if (this.sim.evening) return this.goOn();
+    this.countdown.set(GET_READY);
+    this.panel.set('ready');
+    const tick = (): void => {
+      if (this.panel() !== 'ready') return;
+      this.audio.pluck(this.countdown() > 1 ? 2 : 5, 0, 0.05);
+      this.countdown.update(n => n - 1);
+      if (this.countdown()) this.later('ready', 1000, tick);
+      else this.goOn();
+    };
+    this.later('ready', 1000, tick);
+  }
+
+  private goOn(): void {
     this.panel.set('none');
     this.lastFrame = performance.now();
     if (this.store.musicOn() && !this.sim.evening) this.audio.startMusic();
@@ -344,6 +385,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   // ------------------------------------------------------------------- guidance
   protected startTour(): void {
     this.returnTo = this.panel() === 'pause' ? 'pause' : 'none';
+    this.veil(this.returnTo === 'pause');
     this.stopSelling();
     this.spot.set(null);
     this.panel.set('tour');
@@ -357,10 +399,16 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (tab) this.openTab(tab, true);
   }
 
+  private veil(on: boolean): void {
+    this.veiled.set(on);
+    if (this.renderer) this.renderer.veiled = on;
+  }
+
   protected endTour(): void {
     this.store.setToured();
     this.openTab('seeds', true);
     this.panel.set(this.returnTo);
+    this.veil(false);
     this.spot.set(null);
     if (this.returnTo === 'none') this.say({ text: 'The market is open!', icon: this.art.barn, tone: 'good' });
   }
@@ -399,8 +447,10 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (this.panel() !== 'none') return;
     this.stopSelling();
     if (this.swipe) this.swipe.stopped = true;
-    this.notice.set(null);
     this.openTab('barn', true);
+    // The volcano waits for nobody: sell quickly, with the clock running.
+    if (this.sim.rumble) return;
+    this.notice.set(null);
     this.spot.set(null);
     this.returnTo = 'none';
     this.fullAt = performance.now();
@@ -413,6 +463,15 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (performance.now() - this.fullAt < 450) return;
     this.stopSelling();
     this.panel.set('none');
+  }
+
+  /**
+   * May the player do this now? Never behind a panel. When the barn is full only
+   * selling and serving go with the clock stopped: anything else starts it again.
+   */
+  private awake(): boolean {
+    if (this.panel() === 'full') this.leaveBarn();
+    return this.screen() === 'playing' && this.panel() === 'none';
   }
 
   /** The market closes for the night: time to farm and shop without a clock. */
@@ -429,6 +488,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
 
   /** Only the player starts the next day. */
   protected startDay(): void {
+    if (!this.awake()) return;
     // The button appears where the tickets were: ignore a tap meant for those.
     if (performance.now() - this.eveningAt < 900) return;
     if (this.sim.startDay().ok) this.flush();
@@ -551,24 +611,31 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   }
 
   // ----------------------------------------------------------------- actions
+  /** `quiet` is for the game itself; a player's tap needs the game to be awake. */
   protected openTab(tab: Tab, quiet = false): void {
-    if (this.panel() === 'full' && tab !== 'barn') this.leaveBarn();
+    if (!quiet && !(this.panel() === 'full' && tab === 'barn') && !this.awake()) return;
     if (this.tab() !== tab && !quiet) this.audio.pluck(3, 0, 0.04);
     this.tab.set(tab);
   }
 
   protected openShelf(shelf: Shelf): void {
+    if (!this.awake()) return;
     if (this.shelf() !== shelf) this.audio.pluck(3, 0, 0.04);
     this.shelf.set(shelf);
   }
 
-  protected pickSeed(id: CropId): void {
+  protected tapSeed(id: CropId): void {
+    if (this.awake()) this.pickSeed(id);
+  }
+
+  private pickSeed(id: CropId): void {
     this.seed.set(id);
     this.renderer?.select(id);
     if (this.screen() === 'playing') this.audio.pluck(CROPS.findIndex(c => c.id === id), 0, 0.045);
   }
 
   protected serve(ticket: Ticket, e: Event): void {
+    if (this.asleep()) return;
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     if (!this.check(this.sim.serve(ticket.slot))) return;
     this.juice.burst(box.left + box.width / 2, box.top + box.height / 2, {
@@ -579,11 +646,11 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   }
 
   protected buy(id: UpgradeId): void {
-    if (this.check(this.sim.buy(id))) this.flush();
+    if (this.awake() && this.check(this.sim.buy(id))) this.flush();
   }
 
   protected hire(id: HelperId): void {
-    if (this.check(this.sim.hire(id))) this.flush();
+    if (this.awake() && this.check(this.sim.hire(id))) this.flush();
   }
 
   /** Tap sells one; holding keeps selling. */
@@ -591,7 +658,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (e && e.button !== 0) return;
     this.stopSelling();
     const sellOne = (): boolean => {
-      if (this.screen() !== 'playing' || (this.panel() !== 'none' && this.panel() !== 'full')) return false;
+      if (this.screen() !== 'playing' || this.asleep()) return false;
       const sold = this.sim.sell(id, 1).ok;
       if (sold) this.flush();
       return sold;

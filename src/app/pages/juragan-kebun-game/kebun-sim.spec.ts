@@ -478,7 +478,7 @@ describe('KebunSim', () => {
     expect(eruptions).toBe(1);
   });
 
-  it('gives two seconds to harvest before the ash buries every crop', () => {
+  it('gives a few seconds to harvest before the ash buries every crop', () => {
     while (sim.day < VOLCANO_DAY) { sim.update(DAY_SECONDS); sim.startDay(); }
     while (!sim.rumble) sim.update(0.05);
     const states = ['ripe', 'ripe', 'growing', 'rotten'];

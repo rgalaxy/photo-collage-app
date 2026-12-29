@@ -46,6 +46,8 @@ const PROPS: Prop[] = [
 export class KebunRenderer {
   /** Off for the title screen, where the hill is only a backdrop. */
   showMarkers = true;
+  /** On for the screen guide during a pause: the hill is drawn without any crops. */
+  veiled = false;
 
   private g: CanvasRenderingContext2D;
   private sky: CanvasRenderingContext2D;
@@ -257,11 +259,11 @@ export class KebunRenderer {
     if (this.ash) this.drawAsh(Math.min(1, this.ash * 2));
     if (sim.rainLeft > 0) this.drawRain(Math.min(1, sim.rainLeft, RAIN_SECONDS - sim.rainLeft + 0.2));
     if (this.showMarkers) {
-      for (const p of cells) this.drawMarker(sim, p);
+      for (const p of cells) if (!this.veiled || p.state === 'locked') this.drawMarker(sim, p);
       this.drawBarnSign(sim, dt);
       this.drawLitName();
     }
-    this.drawMonkeys(sim);
+    if (!this.veiled) this.drawMonkeys(sim);
     if (sim.rumble && !this.calm) this.drawRocks(sim);
     this.drawFlights(dt);
     this.drawFloaters(dt);
@@ -423,7 +425,8 @@ export class KebunRenderer {
     const { g } = this;
     const [x, y] = this.at(p.c, p.r);
     const wet = p.composted || sim.rainLeft > 0;
-    this.stamp(g, this.bitmap(p.crop === 'padi' && p.state !== 'rotten' ? 'paddy' : wet ? 'soil-rich' : 'soil'), x, y);
+    this.stamp(g, this.bitmap(p.crop === 'padi' && p.state !== 'rotten' && !this.veiled ? 'paddy' : wet ? 'soil-rich' : 'soil'), x, y);
+    if (this.veiled) return;
 
     if (this.ash && this.buried.includes(p.id)) this.drawAshPile(p, x, y);
     if (this.showMarkers) {
