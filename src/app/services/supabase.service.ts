@@ -448,47 +448,64 @@ export class SupabaseService {
 
   // Juragan Kebun Methods
   // ---------------------------------------------------------------------------
-  // One append-only row per saved run. `score` is the final cash in thousands
+  // One append-only row per finished run. `score` is the final cash in thousands
   // of rupiah (1245 = Rp 1.245.000). See
   //   supabase/migrations/20261228000000_create_juragan_kebun_scores.sql
+  //   supabase/migrations/20261229000000_add_juragan_kebun_run_details.sql
+  //
+  // The caller makes the id, so sending the same run again is refused as a
+  // duplicate instead of being added twice.
   async insertJuraganKebunScore(run: {
+    id: string;
     playerName: string;
     score: number;
     setsServed: number;
     bestStreak: number;
     cropsHarvested: number;
+    details: object;
   }) {
-    const { data, error } = await this.supabase
-      .from('juragan_kebun_scores')
-      .insert([
-        {
-          player_name: run.playerName,
-          score: run.score,
-          sets_served: run.setsServed,
-          best_streak: run.bestStreak,
-          crops_harvested: run.cropsHarvested,
-        },
-      ]);
+    const row = {
+      id: run.id,
+      player_name: run.playerName,
+      score: run.score,
+      sets_served: run.setsServed,
+      best_streak: run.bestStreak,
+      crops_harvested: run.cropsHarvested,
+    };
+    const table = () => this.supabase.from('juragan_kebun_scores');
+    let { error } = await table().insert([{ ...row, details: run.details }]);
+    // The details column is newer than the table: save the score without it.
+    if (error && this.isMissingColumn(error)) ({ error } = await table().insert([row]));
 
     if (error) {
       console.error('Insert juragan kebun score error:', error);
       throw error;
     }
-    return data;
   }
 
-  // Richest Juragan Kebun runs (global leaderboard).
-  async getJuraganKebunHighScores(limit: number = 10) {
-    const { data, error } = await this.supabase
-      .from('juragan_kebun_scores')
-      .select('player_name, score, sets_served, best_streak')
+  // Richest Juragan Kebun runs (global leaderboard). Scores are only comparable
+  // within one edition of the rules, so older ones stay in the table unseen.
+  async getJuraganKebunHighScores(edition: number, limit: number = 10) {
+    const columns = 'id, player_name, score, sets_served, best_streak, crops_harvested, created_at';
+    const read = (wanted: string) => this.supabase.from('juragan_kebun_scores').select(wanted);
+    let { data, error } = await read(`${columns}, details`)
+      .eq('details->>edition', String(edition))
       .order('score', { ascending: false })
       .limit(limit);
+    // Without the details column the editions cannot be told apart: show all.
+    if (error && this.isMissingColumn(error)) {
+      ({ data, error } = await read(columns).order('score', { ascending: false }).limit(limit));
+    }
 
     if (error) {
       console.error('Fetch juragan kebun scores error:', error);
       throw error;
     }
     return data;
+  }
+
+  // PGRST204 when writing, 42703 when reading a column that does not exist yet.
+  private isMissingColumn(error: { code?: string }): boolean {
+    return error.code === 'PGRST204' || error.code === '42703';
   }
 }

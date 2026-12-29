@@ -2,38 +2,45 @@ import {
   AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, PLATFORM_ID, computed, inject,
   signal, viewChild,
 } from '@angular/core';
-import { DecimalPipe, isPlatformBrowser } from '@angular/common';
+import { DatePipe, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 import { GameShellComponent } from '../../shared/game-shell/game-shell.component';
 import { JuiceService } from '../../shared/juice/juice.service';
 import { SupabaseService } from '../../services/supabase.service';
-import { TERRACE_COLORS, buyerIcon, itemIcon, loadSprites, upgradeIcon } from './kebun-assets';
+import { ART_BASE, TERRACE_COLORS, buyerIcon, helperIcon, itemIcon, loadSprites, upgradeIcon } from './kebun-assets';
 import { KebunAudio } from './kebun-audio';
+import { EDITION, ScoreRow, boardToShow, buildBoard, finishedRun } from './kebun-board';
 import {
-  CROP, CROPS, CropId, DAY_NIGHT_SECONDS, GAME_SECONDS, MISS_FINE, NEWS_LINES, NEWS_SECONDS, RANKS, RUSH_BONUS,
-  TERRACE_BOOST, TERRACE_NAMES, TIP_MAX, Terrace, UPGRADE, UPGRADES, UpgradeId, percent, rupiah, short,
+  BIG_CHANCE, CLEANER_SHARE, CROP, CROPS, CropId, DAYS, DAY_SECONDS, GAME_SECONDS, HELPER, HELPERS, HelperId, MISS_FINE,
+  NEWS_LINES, NEWS_SECONDS, PICKER_SHARE, RANKS, RUSH_BONUS, TERRACE_BOOST, TERRACE_NAMES, TIP_MAX, TIP_UNTIL, Terrace,
+  UPGRADE, UPGRADES, UpgradeId, VOLCANO_DAY, VOLCANO_WARNING, percent, rupiah, short,
 } from './kebun-data';
 import { KebunRenderer, showcaseSim } from './kebun-renderer';
-import { KebunEvent, KebunSim, Refusal, RunStats } from './kebun-sim';
+import { DayStats, KebunEvent, KebunSim, Refusal, RunStats } from './kebun-sim';
 import { KebunStore } from './kebun-store.service';
 import { Spotlight, TOUR, placeSpotlight } from './kebun-tour';
 
 type Screen = 'home' | 'playing' | 'end';
-type Panel = 'none' | 'howto' | 'board' | 'pause' | 'tour' | 'lesson';
+/** 'full': the game waits, with the barn lit up, while the player makes room. */
+type Panel = 'none' | 'howto' | 'board' | 'pause' | 'tour' | 'lesson' | 'full';
 type Tab = 'seeds' | 'barn' | 'shop';
+/** The two halves of the shop: things for the farm, and people. */
+type Shelf = 'tools' | 'helpers';
 /** Explained in a pop-up the first time it happens. */
-type Lesson = 'full' | 'market';
+type Lesson = 'market' | 'evening';
 
 interface Ticket {
-  id: number; slot: number; buyer: string; face: string; dish: string; bulk: boolean; price: number;
+  id: number; slot: number; buyer: string; face: string; dish: string; bulk: boolean; big: boolean; price: number;
   tip: number; fine: number; ready: boolean; left: number; urgent: boolean;
   needs: { crop: CropId; icon: string; name: string; have: number; qty: number }[];
 }
 
 /** Everything the interface shows, copied from the rules ten times a second. */
 interface Hud {
-  cash: number; clock: string; left: number; day: number; night: boolean; rush: boolean; ending: boolean; streak: number; streakBonus: number;
+  cash: number;
+  /** Time left today, as text and as a share of the day. */
+  clock: string; left: number; day: number; evening: boolean; today: DayStats; rush: boolean; ending: boolean; streak: number; streakBonus: number;
   stored: number; capacity: number; full: boolean; raining: boolean;
   news: { icon: string; name: string; mult: number; left: number } | null;
   tickets: (Ticket | null)[];
@@ -42,24 +49,27 @@ interface Hud {
   land: Record<Terrace, boolean>;
   stock: { id: CropId; name: string; icon: string; qty: number; price: number; trend: number; change: string; wanted: boolean; hot: boolean }[];
   tools: { id: UpgradeId; name: string; icon: string; level: number; max: number; price: number | null; effect: string; short: string; can: boolean }[];
+  helpers: { id: HelperId; name: string; icon: string; price: number; hired: boolean; effect: string; short: string; does: string; catch: string; can: boolean }[];
+  /** How many helpers are hired. */
+  crew: number;
+  /** While the volcano gives its warning: seconds to go, and as a share of it. */
+  rumble: { seconds: number; left: number } | null;
 }
 
 interface Summary { score: number; rank: { title: string; note: string }; isBest: boolean; stats: RunStats }
-interface ScoreRow { player_name: string; score: number; sets_served: number; best_streak: number }
 /** What a buyer says on the way out, shown where their ticket was. */
 interface Farewell { happy: boolean; name: string; amount: string; extra: string }
 interface Notice { text: string; icon: string; tone: 'info' | 'warn' | 'good' }
 
 const REFUSALS: Partial<Record<Refusal, string>> = {
   cash: 'Not enough money for that',
-  full: 'Barn full! Sell some crops first.',
   missing: 'That set is not complete yet',
 };
 
 @Component({
   selector: 'app-juragan-kebun-game',
   standalone: true,
-  imports: [DecimalPipe, FormsModule, GameShellComponent],
+  imports: [DatePipe, FormsModule, GameShellComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './juragan-kebun-game.component.html',
   styleUrl: './juragan-kebun-game.component.scss',
@@ -73,6 +83,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
 
   private stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private field = viewChild.required<ElementRef<HTMLElement>>('field');
+  private nameBox = viewChild<ElementRef<HTMLInputElement>>('nameBox');
   private canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private skyCanvas = viewChild.required<ElementRef<HTMLCanvasElement>>('sky');
 
@@ -82,19 +93,27 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   protected readonly short = short;
   protected readonly signed = (k: number, sign: '+' | '-'): string => (k ? sign + short(k) : '0');
   protected readonly minutes = GAME_SECONDS / 60;
-  protected readonly days = Math.ceil(GAME_SECONDS / DAY_NIGHT_SECONDS);
+  protected readonly days = DAYS;
   protected readonly rushBonus = percent(RUSH_BONUS - 1);
   protected readonly topTip = percent(TIP_MAX);
+  /** Where on the patience bar the tip stops, in percent. */
+  protected readonly tipLine = TIP_UNTIL * 100;
+  protected readonly volcanoDay = VOLCANO_DAY;
+  protected readonly volcanoWarning = VOLCANO_WARNING;
+  protected readonly pickerShare = percent(PICKER_SHARE);
   protected readonly fineShare = percent(MISS_FINE);
+  protected readonly bigFrom = Math.min(...Object.keys(BIG_CHANCE).map(Number));
+  protected readonly cleanerShare = percent(CLEANER_SHARE);
   protected readonly tour = TOUR;
   protected readonly terraceBonus = percent(TERRACE_BOOST - 1);
-  protected readonly art = { barn: upgradeIcon('lumbung'), seeds: upgradeIcon('bibit'), shop: upgradeIcon('gembor') };
+  protected readonly art = { barn: upgradeIcon('lumbung'), seeds: upgradeIcon('bibit'), shop: upgradeIcon('gembor'), crew: helperIcon('picker'), volcano: `${ART_BASE}props/volcano.svg` };
 
   // ---- interface state
   protected ready = signal(false);
   protected screen = signal<Screen>('home');
   protected panel = signal<Panel>('none');
   protected tab = signal<Tab>('seeds');
+  protected shelf = signal<Shelf>('tools');
   protected seed = signal<CropId>('bawang');
   protected hud = signal<Hud | null>(null);
   protected notice = signal<Notice | null>(null);
@@ -102,7 +121,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   /** Which tour stop is showing, and where its spotlight and card go. */
   protected stop = signal(0);
   protected spot = signal<Spotlight | null>(null);
-  protected lesson = signal<Lesson>('full');
+  protected lesson = signal<Lesson>('market');
   protected farewells = signal<(Farewell | null)[]>([null, null, null]);
   /** The last loose sale: replays the little "+8k" over that crop. */
   protected sold = signal<{ id: CropId; amount: number; n: number } | null>(null);
@@ -110,9 +129,16 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   protected summary = signal<Summary | null>(null);
   protected shownScore = signal(0);
   protected playerName = signal(this.store.playerName());
-  protected saving = signal<'idle' | 'busy' | 'done' | 'failed'>('idle');
+  protected nameMissing = signal(false);
+  protected saving = signal<'busy' | 'done' | 'failed'>('busy');
   protected board = signal<'loading' | 'ready' | 'failed'>('loading');
-  protected scores = signal<ScoreRow[]>([]);
+  private scores = signal<ScoreRow[]>([]);
+  private fullBoard = computed(() => buildBoard(this.scores(), this.store.playerName()));
+  protected topBoard = computed(() => boardToShow(this.fullBoard(), 10));
+  /** Place of the run that just ended, if it is this player's best. */
+  protected place = computed(() => this.fullBoard().find(e => e.id === this.lastRun())?.place ?? null);
+  private lastRun = signal('');
+  private sending: Promise<void> = Promise.resolve();
   protected soundOff = signal(this.juice.muted);
   /** Small screens hide the site's top bar during a run to give the farm room. */
   protected smallScreen = signal(false);
@@ -133,6 +159,9 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   private lastHarvest = 0;
   private lastRefusal = 0;
   private lessonAt = 0;
+  private eveningAt = 0;
+  private fullAt = 0;
+  private bigDay = 0;
   /** Where closing a panel leads: back to the pause menu if it was opened there. */
   private returnTo: Panel = 'none';
   private destroyed = false;
@@ -141,7 +170,9 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     if (!this.browser) return;
     this.zone.runOutsideAngular(() => void this.setUp());
-    void this.loadBoard();
+    window.addEventListener('online', this.onOnline);
+    // Runs that could not be sent on an earlier visit go first.
+    void this.sendRuns().then(() => this.loadBoard());
   }
 
   private async setUp(): Promise<void> {
@@ -179,6 +210,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     cancelAnimationFrame(this.frame);
     this.resizer?.disconnect();
     this.media?.removeEventListener('change', this.onMedia);
+    window.removeEventListener('online', this.onOnline);
     document.removeEventListener('visibilitychange', this.onHide);
     document.removeEventListener('keydown', this.onKey);
     for (const t of this.timers.values()) clearTimeout(t);
@@ -187,6 +219,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   }
 
   private onMedia = (): void => this.zone.run(() => this.smallScreen.set(!!this.media?.matches));
+  private onOnline = (): void => void this.sendRuns();
   private onHide = (): void => {
     if (document.hidden && this.screen() === 'playing' && this.panel() === 'none') this.zone.run(() => this.pause());
   };
@@ -227,6 +260,18 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   }
 
   // --------------------------------------------------------------------- run
+  /** From the title screen: a name first, then play. */
+  protected start(): void {
+    const name = this.playerName().trim();
+    this.nameMissing.set(!name);
+    if (!name) {
+      this.nameBox()?.nativeElement.focus();
+      return;
+    }
+    this.store.setPlayerName(name);
+    this.play();
+  }
+
   protected play(): void {
     if (!this.renderer) return;
     this.sim = new KebunSim();
@@ -235,13 +280,14 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     this.renderer.refreshGround();
     this.pickSeed('bawang');
     this.tab.set('seeds');
+    this.shelf.set('tools');
     this.summary.set(null);
-    this.saving.set('idle');
     this.notice.set(null);
     this.panel.set('none');
     this.farewells.set([null, null, null]);
     this.sold.set(null);
     this.combo = 0;
+    this.bigDay = 0;
     this.screen.set('playing');
     // The first buyer is there from the start, also behind the tour.
     this.sim.update(0.05);
@@ -268,7 +314,9 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
       }
     }
     if (this.panel() === 'tour') this.aimSpotlight();
-    this.renderer?.draw(this.screen() === 'playing' && this.panel() !== 'none' ? 0 : dt);
+    if (this.panel() === 'full') this.aimSpotlight();
+    const still = this.screen() === 'playing' && this.panel() !== 'none' && this.panel() !== 'full';
+    this.renderer?.draw(still ? 0 : dt);
   };
 
   protected pause(): void {
@@ -281,7 +329,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   protected resume(): void {
     this.panel.set('none');
     this.lastFrame = performance.now();
-    if (this.store.musicOn()) this.audio.startMusic();
+    if (this.store.musicOn() && !this.sim.evening) this.audio.startMusic();
   }
 
   protected goHome(): void {
@@ -319,7 +367,8 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
 
   /** Follow the highlighted part of the screen, also while the layout changes. */
   private aimSpotlight(): void {
-    const next = placeSpotlight(this.stage().nativeElement, TOUR[this.stop()].targets);
+    const targets = this.panel() === 'full' ? ['.panel.barn', '.tabs button.on'] : TOUR[this.stop()].targets;
+    const next = placeSpotlight(this.stage().nativeElement, targets);
     if (next && JSON.stringify(next) !== JSON.stringify(this.spot())) this.zone.run(() => this.spot.set(next));
   }
 
@@ -338,15 +387,51 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     // The pop-up appears in the middle of quick tapping: ignore a stray tap.
     if (performance.now() - this.lessonAt < 500) return;
     this.closePanel();
+    if (this.lesson() === 'evening') return this.openTab('shop', true);
     this.openTab('barn', true);
     this.glow.set(true);
     this.later('glow', 3600, () => this.glow.set(false));
   }
 
+  /** No room: stop the game and light up the barn, so the player can sell right there. */
   private barnFull(): void {
     this.renderer?.alarmBarn();
+    if (this.panel() !== 'none') return;
+    this.stopSelling();
+    if (this.swipe) this.swipe.stopped = true;
+    this.notice.set(null);
     this.openTab('barn', true);
-    if (!this.teach('full')) this.say({ text: REFUSALS.full!, icon: this.art.barn, tone: 'warn' });
+    this.spot.set(null);
+    this.returnTo = 'none';
+    this.fullAt = performance.now();
+    this.panel.set('full');
+  }
+
+  /** Back to the farm: by the button, a tap on the field, or serving a buyer. */
+  protected leaveBarn(): void {
+    // It opens in the middle of quick tapping: ignore a stray tap.
+    if (performance.now() - this.fullAt < 450) return;
+    this.stopSelling();
+    this.panel.set('none');
+  }
+
+  /** The market closes for the night: time to farm and shop without a clock. */
+  private nightfall(): void {
+    this.stopSelling();
+    this.audio.stopMusic();
+    this.audio.gong();
+    this.eveningAt = performance.now();
+    this.farewells.set([null, null, null]);
+    this.notice.set(null);
+    // The dock stays as it is: a quick tap on a seed must not hit a tool instead.
+    this.teach('evening');
+  }
+
+  /** Only the player starts the next day. */
+  protected startDay(): void {
+    // The button appears where the tickets were: ignore a tap meant for those.
+    if (performance.now() - this.eveningAt < 900) return;
+    if (this.sim.startDay().ok) this.flush();
   }
 
   private finish(): void {
@@ -359,6 +444,10 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     const rank = RANKS.find(r => score >= r.min)!;
     this.notice.set(null);
     this.summary.set({ score, rank, isBest, stats: this.sim.stats });
+    const run = finishedRun(this.sim, this.store.playerName());
+    this.lastRun.set(run.id);
+    this.store.queueRun(run);
+    void this.sendRuns();
     this.screen.set('end');
     this.countUp(score);
     this.later('cheer', 900, () => {
@@ -380,6 +469,10 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
 
   // ------------------------------------------------------------- field input
   private onDown = (e: PointerEvent): void => {
+    if (this.panel() === 'full') {
+      // With room again, a tap on the farm goes straight on.
+      this.zone.run(() => (this.sim.stored < this.sim.capacity ? this.leaveBarn() : this.renderer?.alarmBarn()));
+    }
     if (this.screen() !== 'playing' || this.panel() !== 'none' || !this.renderer) return;
     const [x, y] = this.local(e);
     const id = this.renderer.plotAt(x, y);
@@ -398,6 +491,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (!this.swipe || this.swipe.stopped || !this.renderer || this.panel() !== 'none') return;
     const points = e.getCoalescedEvents?.() ?? [];
     for (const p of points.length ? points : [e]) {
+      if (this.swipe.stopped) return;
       const id = this.renderer.plotAt(...this.local(p));
       if (id === null || this.swipe.done.has(id)) continue;
       const wanted = this.swipe.mode === 'plant' ? 'empty' : 'ripe';
@@ -414,8 +508,8 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
 
   private tapPlot(id: number): void {
     const p = this.sim.plots[id];
-    if (this.sim.monkey?.plot === id) {
-      this.sim.shoo();
+    if (this.sim.monkeys.some(m => m.plot === id)) {
+      this.sim.shoo(id);
     } else if (p.state === 'empty' || p.state === 'ripe') {
       // A tap can turn into a swipe that keeps planting or harvesting.
       this.swipe = { mode: p.state === 'empty' ? 'plant' : 'harvest', done: new Set(), stopped: false };
@@ -441,21 +535,31 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   /** Explain a refused action, without repeating it on every tap. */
   private check(result: { ok: true } | { ok: false; why: Refusal }): boolean {
     if (result.ok) return true;
+    if (result.why === 'full') {
+      this.audio.thud();
+      this.barnFull();
+      return false;
+    }
     const text = REFUSALS[result.why];
     const now = performance.now();
     if (text && now - this.lastRefusal > 700) {
       this.lastRefusal = now;
       this.audio.thud();
-      if (result.why === 'full') this.barnFull();
-      else this.say({ text, icon: '', tone: 'warn' }, 2600);
+      this.say({ text, icon: '', tone: 'warn' }, 2600);
     }
     return false;
   }
 
   // ----------------------------------------------------------------- actions
   protected openTab(tab: Tab, quiet = false): void {
+    if (this.panel() === 'full' && tab !== 'barn') this.leaveBarn();
     if (this.tab() !== tab && !quiet) this.audio.pluck(3, 0, 0.04);
     this.tab.set(tab);
+  }
+
+  protected openShelf(shelf: Shelf): void {
+    if (this.shelf() !== shelf) this.audio.pluck(3, 0, 0.04);
+    this.shelf.set(shelf);
   }
 
   protected pickSeed(id: CropId): void {
@@ -470,6 +574,7 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     this.juice.burst(box.left + box.width / 2, box.top + box.height / 2, {
       count: 26, colors: ['#ffd21f', '#ffffff', '#ff8a1f', '#12a150'], power: 8,
     });
+    if (this.panel() === 'full') this.leaveBarn();
     this.flush();
   }
 
@@ -477,12 +582,16 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
     if (this.check(this.sim.buy(id))) this.flush();
   }
 
+  protected hire(id: HelperId): void {
+    if (this.check(this.sim.hire(id))) this.flush();
+  }
+
   /** Tap sells one; holding keeps selling. */
   protected startSelling(id: CropId, e?: PointerEvent): void {
     if (e && e.button !== 0) return;
     this.stopSelling();
     const sellOne = (): boolean => {
-      if (this.screen() !== 'playing' || this.panel() !== 'none') return false;
+      if (this.screen() !== 'playing' || (this.panel() !== 'none' && this.panel() !== 'full')) return false;
       const sold = this.sim.sell(id, 1).ok;
       if (sold) this.flush();
       return sold;
@@ -521,6 +630,16 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
         r.pop(e.plot);
         break;
       case 'harvest': {
+        if (e.helper) {
+          // Only the barn's sign warns: a helper must not stop the player's game.
+          this.audio.pluck(1, 0, 0.04);
+          r.pop(e.plot);
+          r.fly(e.plot, e.crop, e.amount);
+          r.float(e.plot, `+${e.amount}`);
+          if (e.fee) r.float(e.plot, `-${short(e.fee)}`, '#ffb0a8', 15, 24);
+          if (this.sim.stored >= this.sim.capacity) r.alarmBarn();
+          break;
+        }
         const now = performance.now();
         this.combo = now - this.lastHarvest < 900 ? Math.min(this.combo + 1, 10) : 0;
         this.lastHarvest = now;
@@ -547,13 +666,17 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
         r.float(e.plot, 'New land!', '#fff16b');
         this.audio.run([0, 2, 4]);
         break;
-      case 'monkey':
+      case 'monkeys':
         this.audio.run([6, 3, 6], 0.07);
-        this.say({ text: 'A monkey is after your crops!', icon: 'assets/images/juragan-kebun/props/monkey.svg', tone: 'warn' }, 3200);
+        if (this.sim.helpers.guard) break;
+        this.say({
+          text: e.count > 1 ? `${e.count} monkeys are after your crops!` : 'A monkey is after your crops!',
+          icon: 'assets/images/juragan-kebun/props/monkey.svg', tone: 'warn',
+        }, 3200);
         break;
       case 'shoo':
         this.audio.run([4, 7], 0.06);
-        r.float(e.plot, `+${short(e.amount)}`, '#ffd21f');
+        r.float(e.plot, e.helper ? 'Shoo!' : `+${short(e.amount)}`, '#ffd21f');
         break;
       case 'stolen':
         this.audio.thud();
@@ -566,11 +689,20 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
       case 'serve':
         this.audio.run([2, 4, 5, 7].map(s => s + Math.min(e.streak - 1, 3)), 0.07);
         if (!this.store.learned()) this.store.setLearned();
-        this.sayGoodbye(e.slot, { happy: true, name: e.order.name, amount: `+${short(e.amount)}`, extra: `tip +${short(e.tip)}` });
+        if (e.helper) r.cheerSeller();
+        this.sayGoodbye(e.slot, {
+          happy: true, name: e.order.name, amount: `+${short(e.amount)}`,
+          extra: e.helper ? `by ${HELPER.seller.name}` : e.tip ? `tip +${short(e.tip)}` : 'too slow for a tip',
+        });
         break;
-      case 'order':
+      case 'order': {
         this.audio.pluck(4, 0, 0.03);
+        const order = this.sim.orders[e.slot];
+        if (!e.big || !order || this.bigDay === this.sim.day) break;
+        this.bigDay = this.sim.day;
+        this.say({ text: `${order.name} wants a big set, and pays well for it`, icon: buyerIcon(order.buyer.id), tone: 'info' });
         break;
+      }
       case 'expired':
         this.audio.thud();
         this.sayGoodbye(e.slot, { happy: false, name: e.order.name, amount: e.fine ? `-${short(e.fine)}` : '', extra: 'left angry' });
@@ -583,9 +715,45 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
         this.audio.run([0, 2, 4, 5], 0.07);
         this.say({ text: UPGRADE[e.id].effect(e.level), icon: upgradeIcon(e.id), tone: 'good' }, 3200);
         break;
+      case 'hire':
+        this.audio.run([0, 2, 4, 5], 0.07);
+        this.say({ text: `${HELPER[e.id].name} ${HELPER[e.id].effect}`, icon: helperIcon(e.id), tone: 'good' });
+        break;
+      case 'dusk':
+        this.say({ text: 'The sun is going down. Last chance to serve today\'s buyers', icon: this.art.barn, tone: 'info' });
+        break;
+      case 'evening':
+        this.nightfall();
+        break;
+      case 'morning':
+        this.audio.gong();
+        if (this.store.musicOn()) this.audio.startMusic();
+        this.openTab('seeds', true);
+        this.say({ text: this.morningLine(e.day), icon: this.art.barn, tone: 'good' });
+        break;
       case 'news':
         this.audio.run([7, 5, 7], 0.1);
         if (!this.teach('market')) this.say({ text: `${NEWS_LINES[e.crop]} Price x${e.mult}`, icon: itemIcon(e.crop), tone: 'info' });
+        break;
+      case 'rumble':
+        // The pop-up itself follows the clock: see `rumble` in the hud.
+        this.notice.set(null);
+        this.audio.rumble(VOLCANO_WARNING);
+        this.audio.run([9, 7, 9, 7], 0.12);
+        break;
+      case 'erupt':
+        r.erupt(e.plots);
+        this.audio.boom();
+        this.say({
+          text: e.plots.length
+            ? `The volcano buried ${e.plots.length} ${e.plots.length === 1 ? 'crop' : 'crops'}. The barn is safe, so plant again!`
+            : 'The volcano found nothing to bury. Plant again!',
+          icon: this.art.volcano, tone: 'warn',
+        }, 5500);
+        break;
+      case 'gift':
+        this.audio.run([0, 2, 4], 0.1);
+        this.say({ text: `The neighbours help you start again: +${short(e.amount)}`, icon: buyerIcon('bu-sari'), tone: 'good' }, 5000);
         break;
       case 'rain':
         this.say({ text: 'Rain! Everything grows faster', icon: upgradeIcon('gembor'), tone: 'info' });
@@ -599,6 +767,12 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
         this.finish();
         break;
     }
+  }
+
+  private morningLine(day: number): string {
+    if (day === DAYS) return 'The last day! Everything counts now';
+    if (day === VOLCANO_DAY) return `Day ${day}. The volcano looks restless today`;
+    return BIG_CHANCE[day] ? `Day ${day}. Big buyers are in town, and so are the monkeys` : `Day ${day}. New buyers are on the way`;
   }
 
   private sayGoodbye(slot: number, farewell: Farewell): void {
@@ -622,18 +796,17 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   // --------------------------------------------------------------------- hud
   private syncHud(): void {
     const s = this.sim;
-    const left = Math.ceil(s.timeLeft);
-    const phase = (s.time % DAY_NIGHT_SECONDS) / DAY_NIGHT_SECONDS;
+    const left = Math.ceil(s.dayLeft);
     const wanted = new Set(s.orders.flatMap(o => o?.needs.map(n => n.crop) ?? []));
     const tickets = s.orders.map((o, slot): Ticket | null => o && {
-      id: o.id, slot, buyer: o.name, face: buyerIcon(o.buyer.id), dish: o.dish.name, bulk: o.bulk,
+      id: o.id, slot, buyer: o.name, face: buyerIcon(o.buyer.id), dish: o.dish.name, bulk: o.bulk, big: o.big,
       price: s.orderPrice(o), tip: s.tipFor(o), fine: s.fineFor(o), ready: s.canServe(o), left: o.left / o.patience, urgent: o.left < 12,
       needs: o.needs.map(n => ({ ...n, icon: itemIcon(n.crop), name: CROP[n.crop].name, have: Math.min(n.qty, s.barn[n.crop]) })),
     });
     this.hud.set({
       cash: s.cash, clock: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`,
-      left: s.timeLeft / GAME_SECONDS, day: Math.floor(s.time / DAY_NIGHT_SECONDS) + 1,
-      night: phase > 0.6 && phase < 0.96, rush: s.rush, ending: left <= 10, streak: s.streak, streakBonus: Math.round((s.streakBonus - 1) * 100),
+      left: s.dayLeft / DAY_SECONDS, day: s.day, evening: s.evening, today: { ...s.today },
+      rush: s.rush, ending: s.timeLeft <= 10, streak: s.streak, streakBonus: Math.round((s.streakBonus - 1) * 100),
       stored: s.stored, capacity: s.capacity, full: s.stored >= s.capacity, raining: s.rainLeft > 0,
       news: s.news && { icon: itemIcon(s.news.crop), name: CROP[s.news.crop].name, mult: s.news.mult, left: s.news.left / NEWS_SECONDS },
       land: ([0, 1, 2] as const).reduce((own, t) => ({ ...own, [t]: s.plots.some(p => p.terrace === t && p.state !== 'locked') }), {} as Record<Terrace, boolean>),
@@ -658,13 +831,20 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
           effect: u.effect(next), short: u.short(next), can: price !== null && s.cash >= price,
         };
       }),
+      helpers: HELPERS.map(h => ({
+        id: h.id, name: h.name, icon: helperIcon(h.id), price: h.cost, hired: s.helpers[h.id],
+        effect: h.effect, short: h.short, does: h.does, catch: h.catch, can: s.cash >= h.cost,
+      })),
+      crew: HELPERS.filter(h => s.helpers[h.id]).length,
+      rumble: s.rumble ? { seconds: Math.ceil(s.rumble), left: s.rumble / VOLCANO_WARNING } : null,
     });
-    this.hint.set(this.store.learned() ? '' : this.nextHint());
+    this.hint.set(this.store.learned() || this.panel() === 'full' ? '' : this.nextHint());
   }
 
   /** First-run coaching: one line about the next useful thing to do. */
   private nextHint(): string {
     const s = this.sim;
+    if (s.evening) return '';
     if (s.orders.some(o => o && s.canServe(o))) return 'A set is ready! Tap the green ticket to serve it.';
     if (s.stored >= s.capacity) return 'The barn is full. Tap a crop in the barn to sell it.';
     if (s.plots.some(p => p.state === 'rotten')) return 'That crop went bad. Tap it to pay for the clean-up.';
@@ -676,6 +856,8 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   }
 
   // ------------------------------------------------------- panels, sound, board
+  protected cropInfo(id: CropId | null) { return this.crops.find(c => c.id === id); }
+
   protected openPanel(panel: Panel): void {
     this.returnTo = this.panel() === 'pause' ? 'pause' : 'none';
     this.panel.set(panel);
@@ -695,29 +877,33 @@ export class JuraganKebunGameComponent implements AfterViewInit, OnDestroy {
   protected async loadBoard(): Promise<void> {
     this.board.set('loading');
     try {
-      this.scores.set(((await this.supabase.getJuraganKebunHighScores(10)) as ScoreRow[] | null) ?? []);
+      // More than are shown, because each player counts only once.
+      this.scores.set(((await this.supabase.getJuraganKebunHighScores(EDITION, 200)) as unknown as ScoreRow[] | null) ?? []);
       this.board.set('ready');
     } catch {
       this.board.set('failed');
     }
   }
 
-  protected async submit(): Promise<void> {
-    const name = this.playerName().trim();
-    const done = this.summary();
-    if (!name || !done || this.saving() === 'busy' || this.saving() === 'done') return;
+  /** Send every finished run that is still waiting, one batch at a time. */
+  protected sendRuns(): Promise<void> {
+    if (!this.store.unsent().length) return this.sending;
     this.saving.set('busy');
-    this.store.setPlayerName(name);
-    try {
-      await this.supabase.insertJuraganKebunScore({
-        playerName: name, score: done.score, setsServed: done.stats.setsServed,
-        bestStreak: done.stats.bestStreak, cropsHarvested: done.stats.harvested,
-      });
+    return (this.sending = this.sending.then(async () => {
+      for (const run of this.store.unsent()) {
+        try {
+          await this.supabase.insertJuraganKebunScore(run);
+        } catch (e) {
+          // Codes 22 and 23 are final: the run is already there, or not allowed.
+          if (!/^2[23]/.test((e as { code?: string }).code ?? '')) {
+            this.saving.set('failed');
+            return;
+          }
+        }
+        this.store.runDelivered(run.id);
+      }
       this.saving.set('done');
-      this.juice.confetti(50);
-      await this.loadBoard();
-    } catch {
-      this.saving.set('failed');
-    }
+      if (this.screen() === 'end') await this.loadBoard();
+    }));
   }
 }

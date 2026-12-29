@@ -29,7 +29,7 @@ picture that sits on the centre of its tile.
 | `crops/` | `<crop>-young`, `<crop>-ripe`, plus the shared `sprout` and `sapling` | 128 x 176 | 64, 140 |
 | `terrain/` | `coast`, `slope`, `highland` ground blocks | 128 wide, top face 64 deep | 64, 32 |
 | `terrain/` | `soil`, `soil-rich`, `paddy`, `locked` | 128 x 88 | 64, 44 |
-| `props/` | barn (4 sizes), market stall, volcano, monkey and so on | see `kebun-assets.ts` | |
+| `props/` | barn (4 sizes), market stall, volcano and its lava rock, monkey, the hired helpers and so on | see `kebun-assets.ts` | |
 | `items/` | crop icons in the menus | 96 x 96 | |
 | `buyers/` | buyer portraits | 96 x 96 | |
 | `upgrades/` | tool icons, also placed on the hill once bought | 96 x 96 | |

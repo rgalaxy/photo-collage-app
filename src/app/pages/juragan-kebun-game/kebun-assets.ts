@@ -1,4 +1,4 @@
-import { CROPS, CropId, Terrace } from './kebun-data';
+import { CROPS, CropId, HelperId, Terrace } from './kebun-data';
 
 /**
  * Every picture in the game is listed here. To change one, replace the file in
@@ -40,6 +40,13 @@ export const SPRITES = {
   pisang: { src: 'props/pisang.svg', w: 106, h: 121, x: 53, y: 113 },
   bunga: { src: 'props/bunga.svg', w: 84, h: 56, x: 42, y: 40 },
   monkey: { src: 'props/monkey.svg', w: 84, h: 84, x: 42, y: 78 },
+  // hired helpers
+  cleaner: { src: 'props/helper-cleaner.svg', w: 72, h: 96, x: 36, y: 90 },
+  seller: { src: 'props/helper-seller.svg', w: 72, h: 96, x: 36, y: 90 },
+  guard: { src: 'props/helper-guard.svg', w: 72, h: 96, x: 36, y: 90 },
+  picker: { src: 'props/helper-picker.svg', w: 72, h: 96, x: 36, y: 90 },
+  // thrown by the volcano
+  lava: { src: 'props/lava.svg', w: 48, h: 48, x: 24, y: 24 },
   stink: { src: 'props/stink.svg', w: 64, h: 48, x: 32, y: 44 },
   'lumbung-0': { src: 'props/lumbung-0.svg', w: 128, h: 128, x: 64, y: 112 },
   'lumbung-1': { src: 'props/lumbung-1.svg', w: 128, h: 128, x: 64, y: 112 },
@@ -68,6 +75,7 @@ export const TREE_CROPS: CropId[] = ['kelapa', 'apel', 'durian'];
 
 export const itemIcon = (id: CropId): string => `${ART_BASE}items/${id}.svg`;
 export const buyerIcon = (id: string): string => `${ART_BASE}buyers/${id}.svg`;
+export const helperIcon = (id: HelperId): string => ART_BASE + SPRITES[id].src;
 export const upgradeIcon = (id: string): string => `${ART_BASE}upgrades/${id}.svg`;
 
 /** Key colour of each part of the hill: its walls, name banners and seed labels. */

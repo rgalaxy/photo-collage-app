@@ -1,10 +1,13 @@
 import {
-  BARN_CAPACITY, BONUS_CROP_CHANCE, BULK_BONUS, BULK_CHANCE, BUYERS, Buyer, CLOSING_SALE, COMPOST_BOOST, CROP, CROPS,
-  CropId, DISHES, Dish, FIRST_BUYERS, FRESH_BONUS, GAME_SECONDS, GRID, GROW_BONUS, MARKET_DRIFT, MARKET_FLOOD,
-  MARKET_FLOOR, MARKET_RECOVERY, MISS_FINE, MONKEY_EVERY, MONKEY_FROM, MONKEY_PATIENCE, MONKEY_TIP, NEWS_SECONDS,
-  NEWS_TIMES, NEXT_BUYER, ORDER_SLOTS, PATIENCE_BASE, PATIENCE_BULK, PATIENCE_PER_GROW, PLOT_PRICES, PRICE_BONUS,
-  RAIN_BOOST, RAIN_SECONDS, RAIN_TIMES, RUSH_BONUS, RUSH_SECONDS, SET_PREMIUM, STARTING_PLOTS, START_CASH, STREAK_MAX,
-  STREAK_STEP, TERRACE_BOOST, TIP_MAX, TIP_MIN, Terrace, UPGRADE, UpgradeId, cleanCost, terraceAt,
+  BARN_CAPACITY, BIG_AT_ONCE, BIG_CHANCE, BIG_LAST_CALL, BONUS_CROP_CHANCE, BULK_BONUS, BULK_CHANCE, Buyer, BUYERS,
+  cleanCost, CLEANER_SHARE, CLOSING_SALE, COMPOST_BOOST, CROP, CropId, CROPS, DAY_SECONDS, DAYS, Dish, DISHES,
+  FEAST_BONUS, FEASTS, FIRST_BUYERS, FRESH_BONUS, GAME_SECONDS, GRID, GROW_BONUS, HAGGLE, HELPER, HelperId, HELPERS,
+  LAST_CALL, MARKET_DRIFT, MARKET_FLOOD, MARKET_FLOOR, MARKET_RECOVERY, MISS_FINE, MONKEY_EVERY, MONKEY_FROM,
+  MONKEY_GROUP, MONKEY_LATE, MONKEY_PATIENCE, MONKEY_TIP, MORNING_BUYERS, NEWS_A_DAY, NEWS_SECONDS, NEXT_BUYER,
+  ORDER_SLOTS, PATIENCE_BASE, PATIENCE_BULK, PATIENCE_FEAST, PATIENCE_PER_GROW, PICKER_FROM, PICKER_SHARE, PLOT_PRICES,
+  PRICE_BONUS, QUIET_START, RAIN_BOOST, RAIN_SECONDS, RAINS_A_DAY, RESTART_CASH, RUSH_BONUS, RUSH_SECONDS,
+  SCARECROW_DELAY, SET_PREMIUM, START_CASH, STARTING_PLOTS, STREAK_MAX, STREAK_STEP, Terrace, TERRACE_BOOST,
+  terraceAt, TIP_MAX, TIP_MIN, TIP_UNTIL, UPGRADE, UpgradeId, VOLCANO_DAY, VOLCANO_MARGIN, VOLCANO_WARNING,
 } from './kebun-data';
 
 /**
@@ -43,17 +46,31 @@ export interface Order {
   left: number;
   patience: number;
   bulk: boolean;
+  /** A big buyer's order: many kinds of crops. */
+  big: boolean;
 }
 
+export interface Monkey { plot: number; left: number }
+
 export type KebunEvent =
-  | { type: 'plant' | 'clean' | 'rot' | 'ripe' | 'unlock' | 'stolen' | 'monkey' | 'shoo'; plot: number; amount: number }
-  | { type: 'harvest'; plot: number; crop: CropId; amount: number; bonus: boolean; lost: number }
+  | { type: 'clean'; plot: number; amount: number; helper: boolean }
+  | { type: 'plant' | 'rot' | 'ripe' | 'unlock' | 'stolen'; plot: number; amount: number }
+  | { type: 'monkeys'; count: number }
+  | { type: 'shoo'; plot: number; amount: number; helper: boolean }
+  /** `fee` is what the harvester took for it. */
+  | { type: 'harvest'; plot: number; crop: CropId; amount: number; bonus: boolean; lost: number; helper: boolean; fee: number }
   | { type: 'sell'; crop: CropId; qty: number; amount: number }
-  | { type: 'serve'; slot: number; order: Order; amount: number; tip: number; streak: number }
-  | { type: 'order'; slot: number }
+  | { type: 'serve'; slot: number; order: Order; amount: number; tip: number; streak: number; helper: boolean }
+  | { type: 'order'; slot: number; big: boolean }
   | { type: 'expired'; slot: number; order: Order; fine: number }
   | { type: 'upgrade'; id: UpgradeId; level: number }
   | { type: 'news'; crop: CropId; mult: number }
+  | { type: 'hire'; id: HelperId }
+  | { type: 'dusk' | 'evening' | 'morning'; day: number }
+  /** The volcano: a warning first, then the ash falls on these plots. */
+  | { type: 'rumble' }
+  | { type: 'erupt'; plots: number[] }
+  | { type: 'gift'; amount: number }
   | { type: 'rain' | 'rush' | 'end' };
 
 /** Market multiplier after `units` more have been sold into it. */
@@ -67,6 +84,9 @@ export type Result = { ok: true } | { ok: false; why: Refusal };
 const OK: Result = { ok: true };
 const no = (why: Refusal): Result => ({ ok: false, why });
 
+/** The day so far, for the evening's summary. */
+export interface DayStats { earned: number; served: number; missed: number }
+
 export interface RunStats {
   setIncome: number;
   tipIncome: number;
@@ -76,11 +96,18 @@ export interface RunStats {
   landSpend: number;
   upgradeSpend: number;
   cleanSpend: number;
+  /** The harvester's share of what they picked. */
+  wageSpend: number;
   fines: number;
   setsServed: number;
   setsMissed: number;
   harvested: number;
+  /** Crops handed to buyers, and crops sold straight from the barn. */
+  soldInSets: number;
+  soldFromBarn: number;
   rotted: number;
+  /** Crops the volcano destroyed. */
+  buried: number;
   bestStreak: number;
 }
 
@@ -95,7 +122,11 @@ export function mulberry32(seed: number): () => number {
 }
 
 export class KebunSim {
+  /** Seconds of daylight played. Evenings do not count. */
   time = 0;
+  day = 1;
+  /** Between two days: the clock stands still until `startDay()`. */
+  evening = false;
   over = false;
   cash = START_CASH;
   /** Everything ever earned this run; decides which crops buyers ask for. */
@@ -103,7 +134,11 @@ export class KebunSim {
   streak = 0;
   plots: Plot[] = [];
   barn = Object.fromEntries(CROPS.map(c => [c.id, 0])) as Record<CropId, number>;
+  /** Crops sold this run, both ways, per kind. */
+  sold = Object.fromEntries(CROPS.map(c => [c.id, 0])) as Record<CropId, number>;
   levels: Record<UpgradeId, number> = { gembor: 0, bibit: 0, arit: 0, lumbung: 0, sawah: 0, kompos: 0 };
+  helpers = Object.fromEntries(HELPERS.map(h => [h.id, false])) as Record<HelperId, boolean>;
+  today: DayStats = { earned: 0, served: 0, missed: 0 };
   orders: (Order | null)[] = Array.from({ length: ORDER_SLOTS }, () => null);
   /** Market price multiplier per crop, and where it is drifting to. */
   market = Object.fromEntries(CROPS.map(c => [c.id, { mult: 1, target: 1 }])) as Record<
@@ -111,11 +146,14 @@ export class KebunSim {
   >;
   news: { crop: CropId; mult: number; left: number } | null = null;
   rainLeft = 0;
-  monkey: { plot: number; left: number } | null = null;
+  monkeys: Monkey[] = [];
+  /** Seconds until the ash falls, while the volcano rumbles. 0 when it is quiet. */
+  rumble = 0;
   events: KebunEvent[] = [];
   stats: RunStats = {
-    setIncome: 0, tipIncome: 0, marketIncome: 0, otherIncome: 0, seedSpend: 0, landSpend: 0, upgradeSpend: 0, cleanSpend: 0, fines: 0,
-    setsServed: 0, setsMissed: 0, harvested: 0, rotted: 0, bestStreak: 0,
+    setIncome: 0, tipIncome: 0, marketIncome: 0, otherIncome: 0, seedSpend: 0, landSpend: 0, upgradeSpend: 0, cleanSpend: 0,
+    wageSpend: 0, fines: 0,
+    setsServed: 0, setsMissed: 0, harvested: 0, soldInSets: 0, soldFromBarn: 0, rotted: 0, buried: 0, bestStreak: 0,
   };
 
   private rand: () => number;
@@ -125,7 +163,12 @@ export class KebunSim {
   private monkeyIn: number;
   private rainAt: number[];
   private newsAt: number[];
+  private eruptAt: number;
   private rushSeen = false;
+  private duskSeen = 0;
+  /** How long each helper has had a job waiting. */
+  private jobFor = Object.fromEntries(HELPERS.map(h => [h.id, 0])) as Record<HelperId, number>;
+  private bigToday = 0;
 
   constructor(seed = (Math.random() * 2 ** 32) >>> 0) {
     this.rand = mulberry32(seed);
@@ -138,14 +181,16 @@ export class KebunSim {
         });
       }
     }
-    this.monkeyIn = MONKEY_FROM + this.between(0, 15);
-    this.rainAt = RAIN_TIMES.map(t => t + this.between(-10, 10));
-    this.newsAt = NEWS_TIMES.map(t => t + this.between(-6, 6));
-    this.driftMarket();
+    this.monkeyIn = MONKEY_FROM + this.between(0, MONKEY_LATE);
+    this.rainAt = this.anyTimes(RAINS_A_DAY, RAIN_SECONDS);
+    this.newsAt = this.anyTimes(NEWS_A_DAY, NEWS_SECONDS);
+    this.eruptAt = (VOLCANO_DAY - 1) * DAY_SECONDS + this.between(VOLCANO_MARGIN, DAY_SECONDS - VOLCANO_MARGIN);
+    this.openMarket();
   }
 
   // ---------------------------------------------------------------- readouts
   get timeLeft(): number { return Math.max(0, GAME_SECONDS - this.time); }
+  get dayLeft(): number { return Math.max(0, this.day * DAY_SECONDS - this.time); }
   get rush(): boolean { return this.timeLeft <= RUSH_SECONDS; }
   get capacity(): number { return BARN_CAPACITY[this.levels.lumbung]; }
   get stored(): number { return CROPS.reduce((n, c) => n + this.barn[c.id], 0); }
@@ -176,9 +221,11 @@ export class KebunSim {
     return Math.round(order.base * this.priceBonus * this.streakBonus * (this.rush ? RUSH_BONUS : 1));
   }
 
-  /** The tip for serving right now: it shrinks as the buyer waits. */
+  /** The tip for serving right now: it shrinks as patience runs out, and stops at half. */
   tipFor(order: Order): number {
-    const eager = Math.max(0, order.left / order.patience);
+    const patience = order.left / order.patience;
+    if (patience < TIP_UNTIL) return 0;
+    const eager = (patience - TIP_UNTIL) / (1 - TIP_UNTIL);
     return Math.max(1, Math.round(this.orderPrice(order) * (TIP_MIN + (TIP_MAX - TIP_MIN) * eager)));
   }
 
@@ -191,6 +238,26 @@ export class KebunSim {
     return order.needs.every(n => this.barn[n.crop] >= n.qty);
   }
 
+  /** The bad crop the cleaner is on the way to. */
+  get cleanerJob(): Plot | null {
+    if (!this.helpers.cleaner || this.over) return null;
+    return this.plots.find(p => p.state === 'rotten' && this.cash >= this.cleanPrice(p, true)) ?? null;
+  }
+
+  /** The crop the harvester goes for: the ripe one that goes bad first. */
+  get pickerJob(): Plot | null {
+    if (!this.helpers.picker || this.over || this.stored >= this.capacity) return null;
+    return this.plots
+      .filter(p => p.state === 'ripe' && p.fresh < p.freshMax * PICKER_FROM && !this.monkeys.some(m => m.plot === p.id))
+      .reduce<Plot | null>((first, p) => (first && first.fresh <= p.fresh ? first : p), null);
+  }
+
+  /** The monkey the guard goes for: the one that is about to steal. */
+  get guardJob(): Monkey | null {
+    if (!this.helpers.guard || this.over) return null;
+    return this.monkeys.reduce<Monkey | null>((first, m) => (first && first.left <= m.left ? first : m), null);
+  }
+
   plotPrice(plot: Plot): number {
     const sold = this.plots.filter(p => p.terrace === plot.terrace && p.state !== 'locked').length
       - STARTING_PLOTS.filter(([c, r]) => terraceAt(c, r) === plot.terrace).length;
@@ -198,8 +265,9 @@ export class KebunSim {
     return prices[Math.min(sold, prices.length - 1)];
   }
 
-  cleanPrice(plot: Plot): number {
-    return this.levels.kompos || !plot.crop ? 0 : cleanCost(CROP[plot.crop]);
+  cleanPrice(plot: Plot, helper = false): number {
+    if (this.levels.kompos || !plot.crop) return 0;
+    return Math.ceil(cleanCost(CROP[plot.crop]) * (helper ? CLEANER_SHARE : 1));
   }
 
   upgradePrice(id: UpgradeId): number | null {
@@ -220,7 +288,8 @@ export class KebunSim {
     return OK;
   }
 
-  harvest(plotId: number): Result {
+  /** A helper who does it takes a share of what the crop would sell for. */
+  harvest(plotId: number, helper = false): Result {
     const p = this.plots[plotId];
     if (this.over) return no('over');
     if (p.state !== 'ripe' || !p.crop) return no('busy');
@@ -232,23 +301,28 @@ export class KebunSim {
     const amount = Math.min(room, picked);
     this.barn[p.crop] += amount;
     this.stats.harvested += amount;
-    this.events.push({ type: 'harvest', plot: p.id, crop: p.crop, amount, bonus: bonus && amount > def.yield, lost: picked - amount });
-    if (this.monkey?.plot === p.id) this.monkey = null;
+    const fee = helper ? Math.min(this.cash, Math.max(1, Math.round(this.marketPrice(p.crop) * amount * PICKER_SHARE))) : 0;
+    this.cash -= fee;
+    this.stats.wageSpend += fee;
+    this.events.push({
+      type: 'harvest', plot: p.id, crop: p.crop, amount, bonus: bonus && amount > def.yield, lost: picked - amount, helper, fee,
+    });
+    this.dropMonkey(p.id);
     this.takeCrop(p);
     return OK;
   }
 
-  clean(plotId: number): Result {
+  clean(plotId: number, helper = false): Result {
     const p = this.plots[plotId];
     if (this.over) return no('over');
     if (p.state !== 'rotten') return no('busy');
-    const cost = this.cleanPrice(p);
+    const cost = this.cleanPrice(p, helper);
     if (this.cash < cost) return no('cash');
     this.cash -= cost;
     this.stats.cleanSpend += cost;
     this.clearPlot(p);
     p.composted = this.levels.kompos > 0;
-    this.events.push({ type: 'clean', plot: p.id, amount: cost });
+    this.events.push({ type: 'clean', plot: p.id, amount: cost, helper });
     return OK;
   }
 
@@ -265,14 +339,14 @@ export class KebunSim {
     return OK;
   }
 
-  /** Chase the monkey away; it drops a few coins as it runs. */
-  shoo(): Result {
+  /** Chase a monkey away; it drops a few coins as it runs, which a helper keeps. */
+  shoo(plotId: number, helper = false): Result {
     if (this.over) return no('over');
-    if (!this.monkey) return no('busy');
-    const plot = this.monkey.plot;
-    this.monkey = null;
-    this.earn(MONKEY_TIP, 'otherIncome');
-    this.events.push({ type: 'shoo', plot, amount: MONKEY_TIP });
+    if (!this.monkeys.some(m => m.plot === plotId)) return no('busy');
+    this.dropMonkey(plotId);
+    const amount = helper ? 0 : MONKEY_TIP;
+    if (amount) this.earn(amount, 'otherIncome');
+    this.events.push({ type: 'shoo', plot: plotId, amount, helper });
     return OK;
   }
 
@@ -282,28 +356,36 @@ export class KebunSim {
     if (n <= 0) return no('missing');
     const amount = this.quote(crop, n);
     this.barn[crop] -= n;
+    this.sold[crop] += n;
+    this.stats.soldFromBarn += n;
     this.market[crop].mult = flooded(this.market[crop].mult, n);
     this.earn(amount, 'marketIncome');
     this.events.push({ type: 'sell', crop, qty: n, amount });
     return OK;
   }
 
-  serve(slot: number): Result {
+  /** Hand over a complete set. A helper who does it keeps the tip. */
+  serve(slot: number, helper = false): Result {
     const o = this.orders[slot];
     if (this.over) return no('over');
     if (!o) return no('busy');
     if (!this.canServe(o)) return no('missing');
     const amount = this.orderPrice(o);
-    const tip = this.tipFor(o);
-    for (const n of o.needs) this.barn[n.crop] -= n.qty;
+    const tip = helper ? 0 : this.tipFor(o);
+    for (const n of o.needs) {
+      this.barn[n.crop] -= n.qty;
+      this.sold[n.crop] += n.qty;
+      this.stats.soldInSets += n.qty;
+    }
     this.earn(amount, 'setIncome');
     this.earn(tip, 'tipIncome');
     this.streak++;
     this.stats.setsServed++;
+    this.today.served++;
     this.stats.bestStreak = Math.max(this.stats.bestStreak, this.streak);
     this.orders[slot] = null;
     this.orderTimers[slot] = this.between(...NEXT_BUYER);
-    this.events.push({ type: 'serve', slot, order: o, amount, tip, streak: this.streak });
+    this.events.push({ type: 'serve', slot, order: o, amount, tip, streak: this.streak, helper });
     return OK;
   }
 
@@ -325,11 +407,39 @@ export class KebunSim {
     return OK;
   }
 
+  hire(id: HelperId): Result {
+    if (this.over) return no('over');
+    if (this.helpers[id]) return no('maxed');
+    const { cost } = HELPER[id];
+    if (this.cash < cost) return no('cash');
+    this.cash -= cost;
+    this.stats.upgradeSpend += cost;
+    this.helpers[id] = true;
+    this.events.push({ type: 'hire', id });
+    return OK;
+  }
+
+  /** The player's own decision: ends the evening and opens the market again. */
+  startDay(): Result {
+    if (this.over) return no('over');
+    if (!this.evening) return no('busy');
+    this.evening = false;
+    this.day++;
+    this.today = { earned: 0, served: 0, missed: 0 };
+    this.orderTimers = [...MORNING_BUYERS];
+    this.bigToday = 0;
+    // A new market morning: yesterday's news is old and flooded prices are back.
+    this.news = null;
+    this.openMarket();
+    this.events.push({ type: 'morning', day: this.day });
+    return OK;
+  }
+
   // ------------------------------------------------------------------- clock
   update(dt: number): void {
-    if (this.over || dt <= 0) return;
+    if (this.over || this.evening || dt <= 0) return;
     // Small steps keep long frames (a background tab waking up) fair.
-    while (dt > 0 && !this.over) {
+    while (dt > 0 && !this.over && !this.evening) {
       const step = Math.min(dt, 0.1);
       this.step(step);
       dt -= step;
@@ -342,12 +452,54 @@ export class KebunSim {
       this.rushSeen = true;
       this.events.push({ type: 'rush' });
     }
+    if (this.dayLeft <= LAST_CALL && this.duskSeen < this.day && this.day < DAYS) {
+      this.duskSeen = this.day;
+      this.events.push({ type: 'dusk', day: this.day });
+    }
+    this.stepGift();
     this.stepWeather(dt);
     this.stepPlots(dt);
     this.stepMarket(dt);
     this.stepOrders(dt);
-    this.stepMonkey(dt);
-    if (this.time >= GAME_SECONDS) this.finish();
+    this.stepMonkeys(dt);
+    this.stepHelpers(dt);
+    this.stepVolcano(dt);
+    // A hair of tolerance, because many small steps do not add up exactly.
+    if (this.dayLeft > 1e-6) return;
+    this.time = this.day * DAY_SECONDS;
+    if (this.day === DAYS) this.finish();
+    else this.nightfall();
+  }
+
+  /** Buyers go home without hard feelings, and nothing grows or rots till morning. */
+  private nightfall(): void {
+    this.evening = true;
+    this.orders = this.orders.map(() => null);
+    this.monkeys = [];
+    this.rainLeft = 0;
+    this.events.push({ type: 'evening', day: this.day });
+  }
+
+  private stepHelpers(dt: number): void {
+    const rotten = this.cleanerJob;
+    if (this.atWork('cleaner', !!rotten, dt)) this.clean(rotten!.id, true);
+    const monkey = this.guardJob;
+    if (this.atWork('guard', !!monkey, dt)) this.shoo(monkey!.plot, true);
+    const old = this.pickerJob;
+    if (this.atWork('picker', !!old, dt)) this.harvest(old!.id, true);
+    // The best-paying complete order goes first.
+    const ready = this.helpers.seller
+      ? this.orders.filter(o => o && this.canServe(o)).sort((a, b) => this.orderPrice(b!) - this.orderPrice(a!))[0]
+      : undefined;
+    if (this.atWork('seller', !!ready, dt)) this.serve(this.orders.indexOf(ready!), true);
+  }
+
+  /** Counts how long a helper's job has waited; true when it is time to do it. */
+  private atWork(id: HelperId, hasJob: boolean, dt: number): boolean {
+    this.jobFor[id] = hasJob ? this.jobFor[id] + dt : 0;
+    if (this.jobFor[id] < HELPER[id].pause) return false;
+    this.jobFor[id] = 0;
+    return true;
   }
 
   private stepWeather(dt: number): void {
@@ -357,6 +509,37 @@ export class KebunSim {
       this.rainLeft = RAIN_SECONDS;
       this.events.push({ type: 'rain' });
     }
+  }
+
+  /** Nobody gets stuck: with nothing left to plant, grow or sell, the neighbours chip in. */
+  private stepGift(): void {
+    const seed = Math.min(...CROPS.map(c => c.seed));
+    if (this.cash >= seed && this.plots.some(p => p.state === 'empty')) return;
+    if (this.stored || this.plots.some(p => p.state === 'growing' || p.state === 'ripe')) return;
+    const clean = Math.min(...this.plots.filter(p => p.state !== 'locked').map(p => this.cleanPrice(p)));
+    if (this.cash >= seed + clean) return;
+    const amount = seed + clean - this.cash + RESTART_CASH;
+    this.earn(amount, 'otherIncome');
+    this.events.push({ type: 'gift', amount });
+  }
+
+  /** A short warning, then ash buries every crop. The land and the barn are safe. */
+  private stepVolcano(dt: number): void {
+    if (this.time >= this.eruptAt) {
+      this.eruptAt = Infinity;
+      this.rumble = VOLCANO_WARNING;
+      this.events.push({ type: 'rumble' });
+      return;
+    }
+    if (!this.rumble) return;
+    this.rumble = Math.max(0, this.rumble - dt);
+    if (this.rumble > 1e-6) return;
+    this.rumble = 0;
+    const hit = this.plots.filter(p => p.crop);
+    for (const p of hit) this.clearPlot(p);
+    this.monkeys = [];
+    this.stats.buried += hit.length;
+    this.events.push({ type: 'erupt', plots: hit.map(p => p.id) });
   }
 
   private stepPlots(dt: number): void {
@@ -373,7 +556,7 @@ export class KebunSim {
         if (p.fresh <= 0) {
           p.state = 'rotten';
           this.stats.rotted++;
-          if (this.monkey?.plot === p.id) this.monkey = null;
+          this.dropMonkey(p.id);
           this.events.push({ type: 'rot', plot: p.id, amount: 0 });
         }
       }
@@ -411,6 +594,7 @@ export class KebunSim {
           this.orderTimers[slot] = this.between(...NEXT_BUYER);
           this.streak = 0;
           this.stats.setsMissed++;
+          this.today.missed++;
           const fine = Math.min(this.cash, this.fineFor(o));
           this.cash -= fine;
           this.stats.fines += fine;
@@ -419,32 +603,48 @@ export class KebunSim {
         return;
       }
       this.orderTimers[slot] -= dt;
-      if (this.orderTimers[slot] <= 0) {
-        this.orders[slot] = this.makeOrder();
-        this.events.push({ type: 'order', slot });
+      if (this.orderTimers[slot] <= 0 && this.dayLeft > LAST_CALL) {
+        const big = this.bigBuyerNext();
+        const order = (this.orders[slot] = this.makeOrder(big));
+        if (order.big) this.bigToday++;
+        this.events.push({ type: 'order', slot, big: order.big });
       }
     });
   }
 
-  private stepMonkey(dt: number): void {
-    if (this.monkey) {
-      this.monkey.left -= dt;
-      if (this.monkey.left <= 0) {
-        const p = this.plots[this.monkey.plot];
-        this.monkey = null;
-        this.events.push({ type: 'stolen', plot: p.id, amount: 0 });
-        this.takeCrop(p);
-      }
-      return;
+  /** From day 3 some buyers want a big set; the day's second buyer always does. */
+  private bigBuyerNext(): boolean {
+    const chance = BIG_CHANCE[this.day] ?? 0;
+    const here = this.orders.filter(o => o?.big).length;
+    if (!chance || here >= BIG_AT_ONCE || this.dayLeft < BIG_LAST_CALL) return false;
+    if (!this.bigToday) return this.orders.some(Boolean);
+    return this.rand() < chance;
+  }
+
+  private stepMonkeys(dt: number): void {
+    for (const m of [...this.monkeys]) {
+      m.left -= dt;
+      if (m.left > 0) continue;
+      this.dropMonkey(m.plot);
+      this.events.push({ type: 'stolen', plot: m.plot, amount: 0 });
+      this.takeCrop(this.plots[m.plot]);
     }
-    if (this.levels.sawah >= 2) return;
-    this.monkeyIn -= dt / (this.levels.sawah ? 2 : 1);
+    if (this.monkeys.length) return;
+    this.monkeyIn -= dt / (1 + SCARECROW_DELAY * this.levels.sawah);
     if (this.monkeyIn > 0) return;
     const ripe = this.plots.filter(p => p.state === 'ripe' && p.fresh > MONKEY_PATIENCE);
     if (!ripe.length) return;
-    this.monkeyIn = this.between(...MONKEY_EVERY);
-    this.monkey = { plot: this.pick(ripe).id, left: MONKEY_PATIENCE };
-    this.events.push({ type: 'monkey', plot: this.monkey.plot, amount: 0 });
+    this.monkeyIn = this.between(...MONKEY_EVERY[this.day]);
+    const count = Math.min(ripe.length, 1 + Math.floor(this.rand() * MONKEY_GROUP[this.day]));
+    for (let i = 0; i < count; i++) {
+      const [plot] = ripe.splice(Math.floor(this.rand() * ripe.length), 1);
+      this.monkeys.push({ plot: plot.id, left: MONKEY_PATIENCE + i * 0.6 });
+    }
+    this.events.push({ type: 'monkeys', count });
+  }
+
+  private dropMonkey(plotId: number): void {
+    this.monkeys = this.monkeys.filter(m => m.plot !== plotId);
   }
 
   private finish(): void {
@@ -456,16 +656,19 @@ export class KebunSim {
     }
     leftovers = Math.round(leftovers * this.priceBonus);
     if (leftovers) this.earn(leftovers, 'otherIncome');
-    this.monkey = null;
+    this.monkeys = [];
     this.rainLeft = 0;
     this.over = true;
     this.events.push({ type: 'end' });
   }
 
   // ----------------------------------------------------------------- helpers
-  private makeOrder(): Order {
+  private makeOrder(wantBig: boolean): Order {
     const shown = new Set(this.orders.map(o => o?.dish.id));
-    const open = DISHES.filter(d => this.cropsOf(d).every(c => CROP[c].unlockAt <= this.earned));
+    const known = (list: Dish[]): Dish[] => list.filter(d => this.cropsOf(d).every(c => CROP[c].unlockAt <= this.earned));
+    const feasts = wantBig ? known(FEASTS) : [];
+    const big = feasts.length > 0;
+    const open = big ? feasts : known(DISHES);
     const fresh = open.filter(d => !shown.has(d.id));
     const pool = fresh.length ? fresh : open;
     // Lean towards pricier sets and towards what is already growing, so
@@ -480,15 +683,18 @@ export class KebunSim {
     let roll = this.rand() * weights.reduce((a, b) => a + b, 0);
     const dish = pool[Math.max(0, weights.findIndex(w => (roll -= w) <= 0))];
 
-    const buyer = this.pick(BUYERS.filter(b => !this.orders.some(o => o?.buyer.id === b.id)));
-    const bulk = this.time > GAME_SECONDS / 3 && this.rand() < BULK_CHANCE;
+    const free = BUYERS.filter(b => !this.orders.some(o => o?.buyer.id === b.id));
+    const buyer = this.pick(free.filter(b => (big ? (b.fromDay ?? Infinity) <= this.day : !b.fromDay)));
+    const bulk = !big && this.time > GAME_SECONDS / 3 && this.rand() < BULK_CHANCE;
     const times = bulk ? 2 : 1;
     const needs = this.cropsOf(dish).map(crop => ({ crop, qty: dish.needs[crop]! * times }));
     const slowest = Math.max(...needs.map(n => CROP[n.crop].grow));
-    const patience = (PATIENCE_BASE + slowest * PATIENCE_PER_GROW + (bulk ? PATIENCE_BULK : 0)) * buyer.patience;
+    const patience = (PATIENCE_BASE + slowest * PATIENCE_PER_GROW + (bulk ? PATIENCE_BULK : 0) + (big ? PATIENCE_FEAST : 0)) * buyer.patience;
     return {
-      id: this.nextOrderId++, buyer, name: this.pick(buyer.names), dish, needs, bulk, patience, left: patience,
-      base: Math.round(this.valueOf(dish) * times * SET_PREMIUM * buyer.pay * (bulk ? BULK_BONUS : 1)),
+      id: this.nextOrderId++, buyer, name: this.pick(buyer.names), dish, needs, bulk, big, patience, left: patience,
+      base: Math.round(
+        this.valueOf(dish) * times * SET_PREMIUM * buyer.pay * this.between(1 - HAGGLE, 1 + HAGGLE) * (bulk ? BULK_BONUS : 1) * (big ? FEAST_BONUS : 1),
+      ),
     };
   }
 
@@ -518,6 +724,24 @@ export class KebunSim {
 
   private freshBonus(): number { return 1 + FRESH_BONUS * this.levels.sawah; }
 
+  /** A new market morning: every price starts somewhere else. */
+  private openMarket(): void {
+    this.driftMarket();
+    for (const c of CROPS) this.market[c.id].mult = this.between(0.85, 1.15);
+  }
+
+  /** Random moments for something that takes `length` seconds, over all days. */
+  private anyTimes([least, most]: [number, number], length: number): number[] {
+    const times: number[] = [];
+    for (let day = 0; day < DAYS; day++) {
+      const count = least + Math.floor(this.rand() * (most - least + 1));
+      for (let i = 0; i < count; i++) {
+        times.push(day * DAY_SECONDS + this.between(day ? 5 : QUIET_START, DAY_SECONDS - length));
+      }
+    }
+    return times.sort((a, b) => a - b);
+  }
+
   private driftMarket(): void {
     this.driftIn = this.between(...MARKET_DRIFT);
     for (const c of CROPS) {
@@ -528,6 +752,7 @@ export class KebunSim {
   private earn(amount: number, bucket: 'setIncome' | 'tipIncome' | 'marketIncome' | 'otherIncome'): void {
     this.cash += amount;
     this.earned += amount;
+    this.today.earned += amount;
     this.stats[bucket] += amount;
   }
 

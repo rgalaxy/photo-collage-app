@@ -16,7 +16,7 @@ export interface TourStop {
 export const TOUR: TourStop[] = [
   {
     targets: ['.orders'], title: 'Buyers',
-    text: 'Each buyer wants a full set of crops. When you have it all, tap the ticket. Quick service earns a bigger tip. If the bar runs out, they leave and you pay a fine.',
+    text: 'Each buyer wants a full set of crops. When you have it all, tap the ticket. The faster you serve, the bigger the tip. Past the mark on the bar there is no tip, and when the bar runs out they leave and you pay a fine.',
   },
   {
     targets: ['.panel.seeds', '.tabs'], tab: 'seeds', title: 'Seeds', keys: true,
@@ -31,12 +31,12 @@ export const TOUR: TourStop[] = [
     text: 'Harvests land here. Tap a crop to sell it right away, no buyer needed. Prices move all the time: ▲ is a good moment, ▼ is a bad one, and every sale lowers the price for a while.',
   },
   {
-    targets: ['.panel.shop', '.tabs'], tab: 'shop', title: 'Tools',
-    text: 'Grow faster, sell for more, store more. Each tool stays for the whole game, so buy early.',
+    targets: ['.panel.shop', '.tabs'], tab: 'shop', title: 'Shop: tools and helpers',
+    text: 'Tools make the farm better. Tap Helpers to hire people who clean up, chase monkeys, save old crops or serve buyers. All of them stay for the whole game, so buy early.',
   },
   {
     targets: ['.clock'], title: 'The clock',
-    text: 'You have six minutes to get rich. Day and night are only for the view. Pause whenever you like. You can open this guide again from there.',
+    text: 'You have four days of two minutes. Each evening the clock stops: harvest, plant and shop without hurry. The next day starts when you say so. This guide is also in the pause menu.',
   },
 ];
 

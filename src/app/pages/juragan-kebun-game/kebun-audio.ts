@@ -72,6 +72,20 @@ export class KebunAudio {
     this.tone(ctx, ctx.destination, 120, ctx.currentTime, 0.12, 0.18, 'triangle', 60);
   }
 
+  /** The ground growls for this long. */
+  rumble(seconds: number): void {
+    const ctx = this.context();
+    if (!ctx || this.isMuted()) return;
+    for (let t = 0; t < seconds; t += 0.11) this.tone(ctx, ctx.destination, 46 + (t * 97) % 14, ctx.currentTime + t, 0.1 + t * 0.05, 0.2, 'triangle', 34);
+  }
+
+  boom(): void {
+    const ctx = this.context();
+    if (!ctx || this.isMuted()) return;
+    this.tone(ctx, ctx.destination, 150, ctx.currentTime, 0.3, 0.7, 'triangle', 28);
+    this.tone(ctx, ctx.destination, 64, ctx.currentTime + 0.05, 0.24, 1.6, 'sine', 30);
+  }
+
   gong(): void {
     const ctx = this.context();
     if (!ctx || this.isMuted()) return;

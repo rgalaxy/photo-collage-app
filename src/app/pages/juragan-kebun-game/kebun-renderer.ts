@@ -1,4 +1,6 @@
-import { CROP, CROPS, CropId, DAY_NIGHT_SECONDS, GRID, MONKEY_PATIENCE, RAIN_SECONDS, TERRACE_NAMES, Terrace, short, terraceAt } from './kebun-data';
+import {
+  CROP, CROPS, CropId, DAY_SECONDS, GRID, HelperId, MONKEY_PATIENCE, RAIN_SECONDS, TERRACE_NAMES, Terrace, VOLCANO_WARNING, short, terraceAt,
+} from './kebun-data';
 import { OWN_ROTTEN_ART, Sprite, SpriteKey, SpriteSet, TERRACE_COLORS, TERRACE_GLOW, TREE_CROPS } from './kebun-assets';
 import { KebunSim, Plot } from './kebun-sim';
 import { CLOUD_H, CLOUD_W, CloudPainter, drawSky, skyAt } from './kebun-sky';
@@ -9,15 +11,23 @@ const LIFT = 40;
 const FONT = "'Lemon', 'Baloo 2', sans-serif";
 const INK = '#1d1b4a';
 
+/** Sky days per second: how fast night falls, and how fast the title screen's sky turns. */
+const SKY_EASE = 0.14;
+const SKY_IDLE = 1 / 58;
+
 /** How long a part of the hill stays lit after picking a seed that likes it. */
 const LIT_SECONDS = 3.5;
+
+/** How long ash keeps falling after the volcano erupts, and how long its rocks fly before that. */
+const ASH_SECONDS = 7;
+const ROCK_SECONDS = 0.8;
 
 /** The part of the canvas the interface leaves free, in CSS pixels. */
 export interface Viewport { x: number; y: number; w: number; h: number }
 
 interface Floater { x: number; y: number; text: string; color: string; age: number; size: number }
 interface Flight { from: [number, number]; to: [number, number]; key: SpriteKey; age: number; delay: number }
-interface Puff { x: number; y: number; age: number; drift: number }
+interface Puff { x: number; y: number; age: number; drift: number; dark: boolean }
 interface Prop { c: number; r: number; dx: number; dy: number; key: (sim: KebunSim) => SpriteKey | null; sway?: number }
 
 /** What stands on the strip behind the plots. Bought tools appear here. */
@@ -53,8 +63,14 @@ export class KebunRenderer {
   private ground: HTMLCanvasElement | null = null;
   private clouds = new CloudPainter();
   private time = 0;
-  /** Extra sky time on the title and final screens, where the game clock stands still. */
-  private idle = 0;
+  /**
+   * How far the sky is, in days and nights: 1.5 is the second sunset. It eases
+   * towards the game's clock, so night falls and breaks softly.
+   */
+  private sunAt = 0;
+  /** Where the walking helpers are, in CSS pixels, and how high the seller jumps. */
+  private walkers = new Map<HelperId, [number, number]>();
+  private sellerHop = 1;
   private skyAge = 1;
   private pops = new Map<number, number>();
   /** Seed in the player's hand, and how much longer its terrace stays lit. */
@@ -66,6 +82,9 @@ export class KebunRenderer {
   private flights: Flight[] = [];
   private puffs: Puff[] = [];
   private puffIn = 0;
+  /** 1 when the volcano has just erupted, then fading to 0, and the plots it hit. */
+  private ash = 0;
+  private buried: number[] = [];
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private canvas: HTMLCanvasElement, private skyCanvas: HTMLCanvasElement, private sprites: SpriteSet) {
@@ -78,7 +97,9 @@ export class KebunRenderer {
     this.floaters = [];
     this.flights = [];
     this.pops.clear();
-    this.idle = 0;
+    this.sunAt = this.sunGoal(sim);
+    this.walkers.clear();
+    this.ash = 0;
   }
 
   resize(w: number, h: number, view: Viewport): void {
@@ -98,6 +119,7 @@ export class KebunRenderer {
     this.ox = view.x + view.w / 2;
     this.oy = view.y + view.h / 2 - (this.showMarkers ? 34 : -4) * this.unit;
     this.cache.clear();
+    this.walkers.clear();
     this.ground = null;
     this.skyAge = 1;
   }
@@ -175,13 +197,30 @@ export class KebunRenderer {
   /** Repaint the static layer, e.g. after land or a tool was bought. */
   refreshGround(): void { this.ground = null; }
 
+  /** The volcano blows: the ground jumps and ash comes down on these plots. */
+  erupt(plots: number[]): void {
+    this.ash = 1;
+    this.buried = plots;
+  }
+
+  /** The seller is happy about a sale. */
+  cheerSeller(): void { this.sellerHop = 0; }
+
+  /** Sunrise to sunset is half a turn of the sky; the evening is deep night. */
+  private sunGoal(sim: KebunSim): number {
+    const today = sim.day - 1;
+    return today + (sim.evening ? 0.75 : Math.min(1, (sim.time - today * DAY_SECONDS) / DAY_SECONDS) * 0.5);
+  }
+
   // -------------------------------------------------------------------- draw
   draw(dt: number): void {
     const sim = this.sim;
     if (!sim) return;
     this.time += dt;
-    if (!this.showMarkers && !this.calm) this.idle += dt * 2.5;
-    const phase = ((sim.time + this.idle) % DAY_NIGHT_SECONDS) / DAY_NIGHT_SECONDS;
+    // On the title and final screens the game clock stands still, but the sky moves on.
+    if (this.showMarkers) this.sunAt += Math.max(0, Math.min(this.sunGoal(sim) - this.sunAt, dt * SKY_EASE));
+    else if (!this.calm) this.sunAt += dt * SKY_IDLE;
+    const phase = this.sunAt % 1;
     const { g, dpr } = this;
 
     // Clouds drift slowly, so the sky only needs half the frames.
@@ -194,9 +233,15 @@ export class KebunRenderer {
 
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
-    this.drawSmoke(dt);
+    this.ash = Math.max(0, this.ash - dt / ASH_SECONDS);
+    // 0 to 1 while the volcano gives its warning.
+    const rumble = sim.rumble ? 1 - sim.rumble / VOLCANO_WARNING : 0;
+    const shake = this.calm ? 0 : Math.max(sim.rumble ? 1.5 + rumble * 3 : 0, (this.ash - 0.9) * 110);
+    if (shake > 0) g.translate(Math.sin(this.time * 71) * shake, Math.cos(this.time * 83) * shake * 0.6);
+    this.drawSmoke(dt, sim.rumble > 0 || this.ash > 0.35);
     this.ground ??= this.paintGround(sim);
     g.drawImage(this.ground, 0, 0, this.w, this.h);
+    if (sim.rumble || this.ash > 0.7) this.drawLava(sim.rumble ? 0.35 + rumble * 0.4 : (this.ash - 0.7) / 0.3);
 
     this.barnPop = Math.min(1, this.barnPop + dt * 4);
     const cells = [...sim.plots].sort((a, b) => a.c + a.r - (b.c + b.r));
@@ -204,17 +249,20 @@ export class KebunRenderer {
     if (this.showMarkers) for (const p of cells) if (p.state === 'locked') this.lightTile(p);
     for (const p of PROPS) this.drawProp(sim, p);
     for (const p of cells) this.drawPlot(sim, p, dt);
+    this.drawHelpers(sim, dt);
     this.tint(phase);
     const { night } = skyAt(phase);
     if (night > 0) this.drawLamps(night);
     this.drawFrontClouds(phase);
+    if (this.ash) this.drawAsh(Math.min(1, this.ash * 2));
     if (sim.rainLeft > 0) this.drawRain(Math.min(1, sim.rainLeft, RAIN_SECONDS - sim.rainLeft + 0.2));
     if (this.showMarkers) {
       for (const p of cells) this.drawMarker(sim, p);
       this.drawBarnSign(sim, dt);
       this.drawLitName();
     }
-    this.drawMonkey(sim);
+    this.drawMonkeys(sim);
+    if (sim.rumble && !this.calm) this.drawRocks(sim);
     this.drawFlights(dt);
     this.drawFloaters(dt);
   }
@@ -377,6 +425,7 @@ export class KebunRenderer {
     const wet = p.composted || sim.rainLeft > 0;
     this.stamp(g, this.bitmap(p.crop === 'padi' && p.state !== 'rotten' ? 'paddy' : wet ? 'soil-rich' : 'soil'), x, y);
 
+    if (this.ash && this.buried.includes(p.id)) this.drawAshPile(p, x, y);
     if (this.showMarkers) {
       this.lightTile(p);
       this.drawRing(p, x, y);
@@ -440,7 +489,7 @@ export class KebunRenderer {
       this.pill(x, y + 6 * u, cost ? `-${short(cost)}` : 'Clean', '#ffffff', '#7a2338');
       return;
     }
-    if (p.state === 'ripe' && p.fresh / p.freshMax < 0.25 && this.sim?.monkey?.plot !== p.id) {
+    if (p.state === 'ripe' && p.fresh / p.freshMax < 0.25 && !sim.monkeys.some(m => m.plot === p.id)) {
       this.pill(x, y - (58 + Math.abs(Math.sin(this.time * 8)) * 6) * u, '!', '#ffffff', '#e3262e');
     }
   }
@@ -559,15 +608,57 @@ export class KebunRenderer {
     g.fillText(t, x, y);
   }
 
-  private drawMonkey(sim: KebunSim): void {
-    if (!sim.monkey) return;
+  private drawMonkeys(sim: KebunSim): void {
     const u = this.unit;
-    const [x, y] = this.plotCenter(sim.monkey.plot);
-    const age = MONKEY_PATIENCE - sim.monkey.left;
-    const drop = Math.max(0, 1 - age * 3) ** 2 * 160 * u;
-    const bob = Math.abs(Math.sin(this.time * 7)) * 5 * u;
-    this.stamp(this.g, this.bitmap('monkey'), x, y + 8 * u - drop - bob, { sx: 1.12, sy: 1.12 });
-    this.pill(x, y - 92 * u - drop, 'Shoo!', INK, '#ffd21f');
+    for (const m of sim.monkeys) {
+      const [x, y] = this.plotCenter(m.plot);
+      const age = Math.max(0, MONKEY_PATIENCE - m.left);
+      const drop = Math.max(0, 1 - age * 3) ** 2 * 160 * u;
+      const bob = Math.abs(Math.sin(this.time * 7 + m.plot)) * 5 * u;
+      this.stamp(this.g, this.bitmap('monkey'), x, y + 8 * u - drop - bob, { sx: 1.12, sy: 1.12 });
+      this.pill(x, y - 92 * u - drop, 'Shoo!', INK, '#ffd21f');
+    }
+  }
+
+  /** The seller waits by the stall; the others walk to each job. */
+  private drawHelpers(sim: KebunSim, dt: number): void {
+    const u = this.unit;
+    if (sim.helpers.seller) {
+      const [x, y] = this.at(3, -1);
+      this.sellerHop = Math.min(1, this.sellerHop + dt * 1.6);
+      const hop = this.calm ? 0 : Math.abs(Math.sin(this.sellerHop * Math.PI * 2)) * 16 * (1 - this.sellerHop) * u;
+      this.stamp(this.g, this.bitmap('seller'), x - 42 * u, y + 24 * u - hop, { sy: this.calm ? 1 : 1 + Math.sin(this.time * 2.4) * 0.012 });
+    }
+    if (sim.helpers.guard) {
+      const [x, y] = this.at(-1, 1);
+      this.drawWalker('guard', [x + 26 * u, y + 20 * u], sim.guardJob ? sim.plots[sim.guardJob.plot] : null, 430, dt);
+    }
+    if (sim.helpers.cleaner) {
+      const [x, y] = this.at(-1, 3);
+      this.drawWalker('cleaner', [x + 44 * u, y + 24 * u], sim.evening ? null : sim.cleanerJob, 230, dt);
+    }
+    if (sim.helpers.picker) {
+      const [x, y] = this.at(-1, 2);
+      this.drawWalker('picker', [x + 30 * u, y + 22 * u], sim.evening ? null : sim.pickerJob, 105, dt);
+    }
+  }
+
+  /** A helper on the way to a job, busy with it, or back at home. */
+  private drawWalker(id: Exclude<HelperId, 'seller'>, home: [number, number], job: Plot | null, speed: number, dt: number): void {
+    const u = this.unit;
+    const [tx, ty] = job ? this.at(job.c, job.r) : home;
+    const goal: [number, number] = job ? [tx - 30 * u, ty + 12 * u] : home;
+    let at = this.walkers.get(id) ?? goal;
+    const [dx, dy] = [goal[0] - at[0], goal[1] - at[1]];
+    const far = Math.hypot(dx, dy);
+    const stride = Math.min(far, speed * u * dt);
+    if (far > 0.5) at = [at[0] + (dx / far) * stride, at[1] + (dy / far) * stride];
+    this.walkers.set(id, at);
+    const walking = far > 2;
+    const step = walking && !this.calm ? Math.abs(Math.sin(this.time * 11)) * 7 * u : 0;
+    const swing = job && !walking && !this.calm ? Math.sin(this.time * 10) * 0.1 : 0;
+    const breath = this.calm ? 1 : 1 + Math.sin(this.time * 2.4 + 1) * 0.012;
+    this.stamp(this.g, this.bitmap(id), at[0], at[1] - step, { sy: breath, skew: swing });
   }
 
   // ----------------------------------------------------------------- weather
@@ -575,7 +666,8 @@ export class KebunRenderer {
     const { g } = this;
     const sky = skyAt(phase);
     const rain = this.sim!.rainLeft > 0;
-    if (!sky.tintAmount && !rain) return;
+    const rumble = this.sim!.rumble > 0;
+    if (!sky.tintAmount && !rain && !rumble && !this.ash) return;
     g.save();
     g.globalCompositeOperation = 'source-atop';
     g.globalAlpha = sky.tintAmount;
@@ -584,6 +676,11 @@ export class KebunRenderer {
     if (rain) {
       g.globalAlpha = 0.16;
       g.fillStyle = '#23407a';
+      g.fillRect(0, 0, this.w, this.h);
+    }
+    if (rumble || this.ash) {
+      g.globalAlpha = rumble ? 0.16 : 0.3 * Math.min(1, this.ash * 2);
+      g.fillStyle = rumble ? '#ff3b1f' : '#4a4163';
       g.fillRect(0, 0, this.w, this.h);
     }
     g.restore();
@@ -628,21 +725,108 @@ export class KebunRenderer {
     }
   }
 
-  private drawSmoke(dt: number): void {
+  private crater(): [number, number] {
+    const [x, y] = this.at(-1, -1, 2);
+    return [x, y - 131 * this.unit];
+  }
+
+  /** Glow and sparks from the crater. */
+  private drawLava(strength: number): void {
+    const { g } = this;
+    const u = this.unit;
+    const [x, y] = this.crater();
+    const s = (90 + 90 * strength) * u;
+    const glow = g.createRadialGradient(x, y, 0, x, y, s);
+    glow.addColorStop(0, `rgba(255, 190, 70, ${Math.min(1, 0.6 + strength * 0.4)})`);
+    glow.addColorStop(0.35, `rgba(255, 90, 30, ${0.7 * strength})`);
+    glow.addColorStop(1, 'rgba(255, 60, 20, 0)');
+    g.fillStyle = glow;
+    g.fillRect(x - s, y - s, s * 2, s * 2);
+    if (this.calm) return;
+    for (let i = 0; i < 22; i++) {
+      const t = (this.time * 1.4 + i / 22) % 1;
+      const side = ((i * 7) % 22) / 11 - 1;
+      g.fillStyle = i % 3 ? '#ff7a1f' : '#ffe58a';
+      g.beginPath();
+      g.arc(x + side * 120 * t * strength * u, y - (260 * t - 250 * t * t) * strength * u, (7 - 4 * t) * u, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  /** The last moment of the warning: a glowing rock flies to every plot with a crop. */
+  private drawRocks(sim: KebunSim): void {
+    const { g } = this;
+    const u = this.unit;
+    const [cx, cy] = this.crater();
+    for (const p of sim.plots) {
+      if (!p.crop) continue;
+      // They leave one after the other and land together.
+      const wait = (p.id % 5) * 0.07;
+      const t = (1 - sim.rumble / ROCK_SECONDS - wait) / (1 - wait);
+      if (t <= 0) continue;
+      const [px, py] = this.plotCenter(p.id);
+      const along = (k: number): [number, number] => [cx + (px - cx) * k, cy + (py - 10 * u - cy) * k - Math.sin(Math.PI * k) * 130 * u];
+      for (let i = 4; i > 0; i--) {
+        const [x, y] = along(Math.max(0, t - i * 0.045));
+        g.fillStyle = `rgba(255, 138, 31, ${0.55 - i * 0.11})`;
+        g.beginPath();
+        g.arc(x, y, (15 - i * 2.4) * u, 0, Math.PI * 2);
+        g.fill();
+      }
+      const size = 0.55 + t * 0.6;
+      this.stamp(g, this.bitmap('lava'), ...along(t), { sx: size, sy: size });
+    }
+  }
+
+  /** What is left of a crop: a puff of ash that settles on the soil and fades. */
+  private drawAshPile(p: Plot, x: number, y: number): void {
+    const { g } = this;
+    const u = this.unit;
+    g.fillStyle = `rgba(122, 114, 142, ${Math.min(0.75, this.ash * 1.2)})`;
+    g.beginPath();
+    g.ellipse(x, y, 44 * u, 21 * u, 0, 0, Math.PI * 2);
+    g.fill();
+    const age = (1 - this.ash) * ASH_SECONDS;
+    if (age > 1.1) return;
+    const t = age / 1.1;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + p.id;
+      g.fillStyle = `rgba(${i % 2 ? '150, 142, 170' : '104, 96, 126'}, ${0.9 * (1 - t)})`;
+      g.beginPath();
+      g.arc(x + Math.cos(a) * (16 + 34 * t) * u, y - (14 + 46 * t) * u + Math.sin(a) * (10 + 14 * t) * u, (15 + 12 * t) * u, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  private drawAsh(strength: number): void {
+    const { g } = this;
+    const n = this.calm ? 0 : Math.round(Math.min(130, this.w / 5));
+    for (let i = 0; i < n; i++) {
+      const fall = (i * 83.7 + this.time * (70 + (i % 5) * 22)) % (this.h + 20);
+      const x = (i * 57.3 + Math.sin(this.time * 1.1 + i) * 16 + this.w) % this.w;
+      g.fillStyle = i % 3 ? `rgba(232, 228, 240, ${0.8 * strength})` : `rgba(96, 88, 118, ${0.8 * strength})`;
+      g.beginPath();
+      g.arc(x, fall - 10, 1.6 + (i % 4) * 0.7, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  private drawSmoke(dt: number, angry: boolean): void {
     if (this.calm) return;
     const { g } = this;
     const [x, y] = this.at(-1, -1, 2);
     this.puffIn -= dt;
     if (this.puffIn <= 0) {
-      this.puffIn = 0.8;
-      this.puffs.push({ x: 0, y: 0, age: 0, drift: Math.random() * 14 - 4 });
+      this.puffIn = angry ? 0.09 : 0.8;
+      this.puffs.push({ x: 0, y: 0, age: 0, drift: Math.random() * 14 - 4 + (angry ? Math.random() * 90 - 45 : 0), dark: angry });
     }
     this.puffs = this.puffs.filter(p => (p.age += dt / 4.5) < 1);
-    g.fillStyle = '#ffffff';
     for (const p of this.puffs) {
-      g.globalAlpha = 0.5 * (1 - p.age);
+      const size = p.dark ? 2.1 : 1;
+      g.fillStyle = p.dark ? '#4a4163' : '#ffffff';
+      g.globalAlpha = (p.dark ? 0.8 : 0.5) * (1 - p.age);
       g.beginPath();
-      g.arc(x + (p.drift + 34) * p.age * this.unit, y + (-140 - p.age * 90) * this.unit, (8 + p.age * 20) * this.unit, 0, Math.PI * 2);
+      g.arc(x + (p.drift + 34) * p.age * this.unit, y + (-140 - p.age * 90 * size) * this.unit, (8 + p.age * 20) * size * this.unit, 0, Math.PI * 2);
       g.fill();
     }
     g.globalAlpha = 1;
@@ -700,7 +884,7 @@ export class KebunRenderer {
 /** A finished-looking hill for the title screen. */
 export function showcaseSim(): KebunSim {
   const sim = new KebunSim(5);
-  sim.time = DAY_NIGHT_SECONDS * 0.12;
+  sim.time = DAY_SECONDS * 0.24;
   const layout: Record<number, CropId> = {
     0: 'teh', 1: 'kopi', 4: 'apel', 5: 'teh', 2: 'durian', 6: 'cabai', 10: 'cabai', 8: 'durian', 9: 'cabai',
     3: 'kelapa', 7: 'padi', 11: 'bawang', 15: 'padi', 14: 'bawang', 13: 'padi', 12: 'kelapa',
