@@ -294,7 +294,7 @@ export const NEWS_LINES: Record<CropId, string> = {
 export const VOLCANO_DAY = 2;
 export const VOLCANO_MARGIN = 15;
 /** Seconds between the warning and the ash that buries every crop on the farm. */
-export const VOLCANO_WARNING = 2;
+export const VOLCANO_WARNING = 3.5;
 
 /** The first monkey comes this long after the start, plus up to MONKEY_LATE. */
 export const MONKEY_FROM = 125;
