@@ -229,10 +229,10 @@ export interface Helper {
 }
 
 export const HELPERS: Helper[] = [
-  { id: 'cleaner', name: 'Mang Ujang', cost: 30, pause: 2.5, short: 'Cleaner', does: 'Clears bad crops', catch: `at ${percent(CLEANER_SHARE)} of the cost`, effect: `clears crops that go bad, for ${percent(CLEANER_SHARE)} of the cost` },
-  { id: 'guard', name: 'Kang Dadang', cost: 80, pause: 1.5, short: 'Guard', does: 'Chases monkeys', catch: 'keeps their coins', effect: 'chases monkeys away, but keeps the coins they drop' },
-  { id: 'picker', name: 'Lik Paijo', cost: 120, pause: 5, short: 'Harvester', does: 'Saves old crops', catch: `slow, takes ${percent(PICKER_SHARE)}`, effect: `slowly harvests crops that are about to go bad, for ${percent(PICKER_SHARE)} of their price` },
-  { id: 'seller', name: 'Mbok Yem', cost: 500, pause: 1.25, short: 'Server', does: 'Serves buyers', catch: 'keeps the tips', effect: 'serves buyers when their set is complete, but keeps the tip' },
+  { id: 'cleaner', name: 'Mang Ujang', cost: 30, pause: 2.5, short: 'Cleaner', does: 'Clears bad crops', catch: `${percent(1 - CLEANER_SHARE)} off`, effect: `clears crops that go bad, for ${percent(CLEANER_SHARE)} of the cost` },
+  { id: 'guard', name: 'Kang Dadang', cost: 80, pause: 1.5, short: 'Guard', does: 'Chases monkeys', catch: 'keeps coins', effect: 'chases monkeys away, but keeps the coins they drop' },
+  { id: 'picker', name: 'Lik Paijo', cost: 120, pause: 5, short: 'Harvester', does: 'Saves old crops', catch: `takes ${percent(PICKER_SHARE)}`, effect: `slowly harvests crops that are about to go bad, for ${percent(PICKER_SHARE)} of their price` },
+  { id: 'seller', name: 'Mbok Yem', cost: 500, pause: 1.25, short: 'Server', does: 'Serves buyers', catch: 'keeps tips', effect: 'serves buyers when their set is complete, but keeps the tip' },
 ];
 
 export const HELPER: Record<HelperId, Helper> = Object.fromEntries(HELPERS.map(h => [h.id, h])) as Record<HelperId, Helper>;
