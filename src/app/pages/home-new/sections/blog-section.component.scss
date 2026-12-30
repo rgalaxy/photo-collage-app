@@ -27,7 +27,6 @@
   background: var(--pg-surface);
   border: 1px solid var(--pg-border);
   border-radius: 100px;
-  backdrop-filter: blur(8px);
 }
 .section-eyebrow .prompt {
   color: var(--brand-lime);
@@ -172,7 +171,6 @@
   background: var(--pg-surface);
   border: 1px solid var(--pg-border-strong);
   text-decoration: none;
-  backdrop-filter: blur(8px);
   transition: all var(--dur-2) var(--ease-out-expo);
 }
 .blog-all:hover {

@@ -22,7 +22,6 @@
   border-radius: 100px;
   background: var(--input-background, rgba(12, 12, 20, 0.7));
   border: 1px solid var(--border-color, rgba(124, 58, 237, 0.35));
-  backdrop-filter: blur(12px);
   transition: border-color 0.3s var(--ease-out-expo, ease),
     box-shadow 0.3s var(--ease-out-expo, ease);
 }

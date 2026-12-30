@@ -7,7 +7,6 @@ import {
   ViewChild,
   ElementRef,
   inject,
-  signal,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
@@ -22,7 +21,7 @@ import { isPlatformBrowser } from '@angular/common';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="cursor-ring" #ring [class.is-hover]="hovering()" [class.is-down]="pressed()"></div>
+    <div class="cursor-ring" #ring></div>
     <div class="cursor-dot" #dot></div>
   `,
   styles: [
@@ -51,7 +50,8 @@ import { isPlatformBrowser } from '@angular/common';
         width: 7px;
         height: 7px;
         background: #fff;
-        mix-blend-mode: difference;
+        /* dark rim keeps the dot visible on light surfaces */
+        box-shadow: 0 0 0 1.5px rgba(7, 7, 13, 0.55);
         z-index: 2;
       }
       .cursor-ring {
@@ -80,9 +80,6 @@ import { isPlatformBrowser } from '@angular/common';
   ],
 })
 export class CursorComponent implements AfterViewInit, OnDestroy {
-  hovering = signal(false);
-  pressed = signal(false);
-
   @ViewChild('dot', { static: true }) dotRef!: ElementRef<HTMLElement>;
   @ViewChild('ring', { static: true }) ringRef!: ElementRef<HTMLElement>;
 
@@ -112,7 +109,6 @@ export class CursorComponent implements AfterViewInit, OnDestroy {
       window.addEventListener('pointerout', this.onOut, { passive: true });
       window.addEventListener('pointerdown', this.onDown, { passive: true });
       window.addEventListener('pointerup', this.onUp, { passive: true });
-      this.loop();
     });
   }
 
@@ -132,21 +128,31 @@ export class CursorComponent implements AfterViewInit, OnDestroy {
     this.mouse.y = e.clientY;
     this.dotRef.nativeElement.style.transform =
       `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
+    if (!this.raf) this.raf = requestAnimationFrame(this.loop);
   };
   private onOver = (e: PointerEvent) => {
-    if ((e.target as HTMLElement)?.closest?.(this.hoverSel)) this.zone.run(() => this.hovering.set(true));
+    if ((e.target as HTMLElement)?.closest?.(this.hoverSel)) this.toggleRing('is-hover', true);
   };
   private onOut = (e: PointerEvent) => {
-    if ((e.target as HTMLElement)?.closest?.(this.hoverSel)) this.zone.run(() => this.hovering.set(false));
+    if ((e.target as HTMLElement)?.closest?.(this.hoverSel)) this.toggleRing('is-hover', false);
   };
-  private onDown = () => this.zone.run(() => this.pressed.set(true));
-  private onUp = () => this.zone.run(() => this.pressed.set(false));
+  private onDown = () => this.toggleRing('is-down', true);
+  private onUp = () => this.toggleRing('is-down', false);
+
+  /** Straight to the DOM: a signal here would re-check the whole page on every hover. */
+  private toggleRing(cls: string, on: boolean): void {
+    this.ringRef.nativeElement.classList.toggle(cls, on);
+  }
 
   private loop = () => {
-    this.ring2.x += (this.mouse.x - this.ring2.x) * 0.18;
-    this.ring2.y += (this.mouse.y - this.ring2.y) * 0.18;
+    const dx = this.mouse.x - this.ring2.x;
+    const dy = this.mouse.y - this.ring2.y;
+    this.ring2.x += dx * 0.18;
+    this.ring2.y += dy * 0.18;
     this.ringRef.nativeElement.style.transform =
       `translate3d(${this.ring2.x}px, ${this.ring2.y}px, 0) translate(-50%, -50%)`;
-    this.raf = requestAnimationFrame(this.loop);
+    // rest once the ring has caught up; the next pointermove starts it again
+    const moving = Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1;
+    this.raf = moving ? requestAnimationFrame(this.loop) : 0;
   };
 }

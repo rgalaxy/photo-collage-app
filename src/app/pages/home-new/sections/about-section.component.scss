@@ -31,7 +31,6 @@
   background: var(--pg-surface);
   border: 1px solid var(--pg-border);
   border-radius: 100px;
-  backdrop-filter: blur(8px);
 }
 .section-eyebrow .dot {
   width: 7px;
@@ -192,7 +191,6 @@
   border-radius: 14px;
   background: var(--pg-surface);
   border: 1px solid var(--pg-border);
-  backdrop-filter: blur(8px);
   cursor: default;
   animation: chip-in 0.55s var(--ease-out-expo) both;
   animation-delay: calc(var(--i, 0) * 45ms);

@@ -27,7 +27,6 @@
   background: var(--pg-surface);
   border: 1px solid var(--pg-border);
   border-radius: 100px;
-  backdrop-filter: blur(8px);
 }
 .section-eyebrow .dot {
   width: 7px;
@@ -73,7 +72,6 @@
   text-decoration: none;
   background: var(--pg-surface);
   border: 1px solid var(--pg-border-strong);
-  backdrop-filter: blur(8px);
   transition: all var(--dur-2) var(--ease-out-expo);
 }
 .portfolio-resume-link:hover {
@@ -96,7 +94,6 @@
   overflow: hidden;
   background: var(--pg-surface);
   border: 1px solid var(--pg-border);
-  backdrop-filter: blur(10px);
   transform-style: preserve-3d;
   animation: proj-in 0.6s var(--ease-out-expo) both;
   animation-delay: calc(var(--i, 0) * 70ms);

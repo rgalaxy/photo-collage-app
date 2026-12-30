@@ -24,7 +24,9 @@ import { isPlatformBrowser } from '@angular/common';
  *  - WebGL missing            -> falls back to a CSS gradient, no error.
  *  - prefers-reduced-motion   -> renders ONE static frame, no animation loop.
  *  - tab hidden / off-screen  -> render loop is paused (battery friendly).
- *  - coarse pointer (mobile)  -> lower pixel ratio for 60fps headroom.
+ *  - low render resolution    -> the nebula is soft, so the browser scales it up unnoticed.
+ *  - max 30 frames per second -> the motion is slow; more frames only cost battery.
+ *  - still                    -> eases to its new colours, then stops drawing entirely.
  *  - runs outside Angular zone -> never triggers change detection.
  */
 @Component({
@@ -67,10 +69,17 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
   /** Per-section palette emphasis. Changing it eases the colours over ~0.8s. */
   @Input() set paletteShift(v: number) {
     this.targetShift = v;
+    this.start();
   }
   /** 1 = dark surfaces, 0 = light surfaces. */
   @Input() set dark(v: boolean) {
     this.uDarkTarget = v ? 1 : 0;
+    this.start();
+  }
+  /** Freeze the backdrop once its colours have settled (for sections with content to scroll). */
+  @Input() set still(v: boolean) {
+    this.isStill = v;
+    this.start();
   }
 
   private platformId = inject(PLATFORM_ID);
@@ -79,7 +88,10 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
   private gl: WebGLRenderingContext | null = null;
   private program: WebGLProgram | null = null;
   private raf = 0;
-  private startTime = 0;
+  private clock = 0; // seconds of animation shown so far
+  private lastFrame = 0;
+  private onScreen = true;
+  private isStill = false;
   private running = false;
   private disposed = false;
 
@@ -105,10 +117,11 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
   private resizeObs?: ResizeObserver;
   private intersectObs?: IntersectionObserver;
   private reducedMotion = false;
-  private dpr = 1;
+  private scale = 0.5;
+  private readonly FRAME_MS = 1000 / 30;
 
   private onPointerMove = (e: PointerEvent | MouseEvent) => {
-    if (!this.interactive) return;
+    if (!this.interactive || !this.running) return;
     const x = (e as PointerEvent).clientX;
     const y = (e as PointerEvent).clientY;
     this.pointerTarget.x = x / window.innerWidth;
@@ -116,7 +129,7 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
     this.pointerAmtTarget = 1;
   };
   private onTouchMove = (e: TouchEvent) => {
-    if (!this.interactive || !e.touches.length) return;
+    if (!this.interactive || !this.running || !e.touches.length) return;
     const t = e.touches[0];
     this.pointerTarget.x = t.clientX / window.innerWidth;
     this.pointerTarget.y = 1 - t.clientY / window.innerHeight;
@@ -124,14 +137,14 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
   };
   private onVisibility = () => {
     if (document.hidden) this.stop();
-    else if (!this.reducedMotion) this.start();
+    else this.start();
   };
 
   ngAfterViewInit(): void {
     if (!isPlatformBrowser(this.platformId)) return;
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const coarse = window.matchMedia('(pointer: coarse)').matches;
-    this.dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1 : 1.6);
+    this.scale = coarse ? 0.4 : 0.5;
 
     if (!this.initGL()) {
       // CSS gradient fallback already on :host — just bail quietly.
@@ -149,13 +162,14 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
 
       if (this.reducedMotion) {
         // Single static frame — accessible + cheap.
-        this.renderFrame(6.0);
+        this.clock = 6;
+        this.renderFrame(0);
       } else {
         // Only animate while on-screen.
         this.intersectObs = new IntersectionObserver(
           entries => {
-            const visible = entries.some(en => en.isIntersecting);
-            if (visible && !document.hidden) this.start();
+            this.onScreen = entries[entries.length - 1].isIntersecting;
+            if (this.onScreen) this.start();
             else this.stop();
           },
           { threshold: 0 }
@@ -186,15 +200,38 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
   }
 
   private start(): void {
-    if (this.running || this.disposed || this.reducedMotion) return;
+    if (!this.program || this.disposed) return;
+    if (this.reducedMotion) {
+      this.renderFrame(0);
+      return;
+    }
+    if (this.running || !this.onScreen || document.hidden) return;
     this.running = true;
-    if (!this.startTime) this.startTime = performance.now();
+    this.lastFrame = 0;
     const loop = (now: number) => {
       if (!this.running) return;
-      this.renderFrame((now - this.startTime) / 1000);
+      const elapsed = this.lastFrame ? now - this.lastFrame : this.FRAME_MS;
+      // the 2ms slack keeps a 60Hz screen on every second frame
+      if (elapsed >= this.FRAME_MS - 2) {
+        this.lastFrame = now;
+        this.renderFrame(Math.min(elapsed, 100) / 1000);
+        if (this.isStill && this.settled()) {
+          this.stop();
+          return;
+        }
+      }
       this.raf = requestAnimationFrame(loop);
     };
-    this.raf = requestAnimationFrame(loop);
+    // inputs can call this from inside Angular, where each frame would re-check the page
+    this.zone.runOutsideAngular(() => (this.raf = requestAnimationFrame(loop)));
+  }
+
+  private settled(): boolean {
+    return (
+      Math.abs(this.targetShift - this.curShift) < 0.004 &&
+      Math.abs(this.uDarkTarget - this.uDarkCur) < 0.004 &&
+      Math.abs(this.pointerAmt - 0.35) < 0.01
+    );
   }
 
   private stop(): void {
@@ -207,32 +244,41 @@ export class WebglBackgroundComponent implements AfterViewInit, OnDestroy {
     const gl = this.gl;
     const canvas = this.canvasRef.nativeElement;
     if (!gl || !canvas) return;
-    const w = Math.max(1, Math.floor(canvas.clientWidth * this.dpr));
-    const h = Math.max(1, Math.floor(canvas.clientHeight * this.dpr));
+    const w = Math.max(1, Math.floor(canvas.clientWidth * this.scale));
+    const h = Math.max(1, Math.floor(canvas.clientHeight * this.scale));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
       gl.viewport(0, 0, w, h);
+      // resizing clears the canvas, so repaint even while the loop is stopped
+      this.renderFrame(0);
     }
-    if (this.reducedMotion) this.renderFrame(6.0);
   }
 
-  private renderFrame(time: number): void {
+  /** Advance the animation by `dt` seconds and draw it. */
+  private renderFrame(dt: number): void {
     const gl = this.gl;
     if (!gl || !this.program) return;
 
-    // ease state toward targets (frame-rate independent enough for visuals)
-    const k = 0.08;
-    this.curShift += (this.targetShift - this.curShift) * k;
-    this.uDarkCur += (this.uDarkTarget - this.uDarkCur) * k;
-    this.pointer.x += (this.pointerTarget.x - this.pointer.x) * 0.06;
-    this.pointer.y += (this.pointerTarget.y - this.pointer.y) * 0.06;
-    // glow swells on movement then relaxes to a calm baseline
-    this.pointerAmtTarget += (0.35 - this.pointerAmtTarget) * 0.02;
-    this.pointerAmt += (this.pointerAmtTarget - this.pointerAmt) * 0.05;
+    this.clock += dt;
+    if (this.reducedMotion) {
+      // no motion: jump straight to the final colours
+      this.curShift = this.targetShift;
+      this.uDarkCur = this.uDarkTarget;
+    }
+    // `rate` is the share covered per 1/60s, so easing looks the same at any frame rate
+    const ease = (rate: number) => 1 - Math.pow(1 - rate, dt * 60);
+    this.curShift += (this.targetShift - this.curShift) * ease(0.08);
+    this.uDarkCur += (this.uDarkTarget - this.uDarkCur) * ease(0.08);
+    this.pointer.x += (this.pointerTarget.x - this.pointer.x) * ease(0.06);
+    this.pointer.y += (this.pointerTarget.y - this.pointer.y) * ease(0.06);
+    // glow swells on movement then relaxes to a calm baseline (faster when about to freeze)
+    if (this.isStill) this.pointerAmtTarget = 0.35;
+    this.pointerAmtTarget += (0.35 - this.pointerAmtTarget) * ease(0.02);
+    this.pointerAmt += (this.pointerAmtTarget - this.pointerAmt) * ease(0.05);
 
     gl.uniform2f(this.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.uniform1f(this.uTime, time);
+    gl.uniform1f(this.uTime, this.clock);
     gl.uniform2f(this.uPointer, this.pointer.x, this.pointer.y);
     gl.uniform1f(this.uPointerAmt, this.interactive ? this.pointerAmt : 0);
     gl.uniform1f(this.uShift, this.curShift);

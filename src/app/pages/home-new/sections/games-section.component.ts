@@ -1,4 +1,4 @@
-import { Component, OnInit, Input, Output, EventEmitter, signal, computed, inject, PLATFORM_ID, HostListener, Signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, Input, Output, EventEmitter, signal, computed, effect, inject, Injector, PLATFORM_ID, Signal, ViewChild, ElementRef, ChangeDetectionStrategy } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { GameFilterComponent } from '../../../components/game-filter/game-filter.component';
 import { HomeGameCardComponent } from '../../../components/home-game-card/home-game-card.component';
@@ -16,7 +16,13 @@ export class GamesSectionComponent implements OnInit {
   @Input() activeSection: Signal<string> | undefined;
   @Output() gameSelected = new EventEmitter<GameItem>();
 
+  @ViewChild('grid') gridRef?: ElementRef<HTMLElement>;
+
   private platformId = inject(PLATFORM_ID);
+  private injector = inject(Injector);
+
+  /** Turns true the first time this section is shown, and stays true. */
+  opened = signal(false);
 
   filter = signal('');
   focusedIndex = signal(0);
@@ -32,19 +38,22 @@ export class GamesSectionComponent implements OnInit {
     );
   });
 
-  gridColumns = computed(() => {
-    return window.innerWidth >= 1024 ? 3 : window.innerWidth >= 768 ? 2 : 1;
-  });
-
   ngOnInit(): void {
+    effect(
+      () => {
+        if (!this.activeSection || this.activeSection() === 'games') this.opened.set(true);
+      },
+      { injector: this.injector }
+    );
     if (isPlatformBrowser(this.platformId)) {
       this.announceFilterResults();
     }
   }
 
-  @HostListener('window:resize')
-  onResize(): void {
-    this.gridColumns();
+  /** Columns currently on screen, read from the CSS grid so the two can't disagree. */
+  private gridColumns(): number {
+    const grid = this.gridRef?.nativeElement;
+    return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
   }
 
   onFilterChange(filterValue: string): void {
@@ -113,9 +122,5 @@ export class GamesSectionComponent implements OnInit {
 
   getCardTabIndex(index: number): number {
     return index === this.focusedIndex() ? 0 : -1;
-  }
-
-  trackByGameId(index: number, game: GameItem): string {
-    return game.id;
   }
 }

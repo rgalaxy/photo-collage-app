@@ -1,53 +1,37 @@
 .games-section {
   width: 100%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  justify-content: center;
 }
 
 .section-content {
-  max-width: 1200px;
+  max-width: 1480px;
   width: 100%;
 }
 
 /* ---------- Header ---------- */
 .games-head {
-  margin-bottom: 36px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 32px;
+  margin-bottom: 20px;
 }
 
-.section-eyebrow {
-  display: inline-flex;
+.games-heading {
+  display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 18px;
-  padding: 7px 15px;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--pg-text-dim);
-  background: var(--pg-surface);
-  border: 1px solid var(--pg-border);
-  border-radius: 100px;
-  backdrop-filter: blur(8px);
-}
-.section-eyebrow .coin {
-  color: var(--brand-lime);
-  animation: coin-spin 3s linear infinite;
-}
-@keyframes coin-spin {
-  0% { transform: scaleX(1); }
-  50% { transform: scaleX(0.15); }
-  100% { transform: scaleX(1); }
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 8px;
 }
 
 .section-title {
   font-family: var(--font-display);
-  font-size: var(--step-3);
+  font-size: var(--step-2);
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.05;
   letter-spacing: -0.02em;
-  margin-bottom: 18px;
 }
 .section-title .grad {
   background: var(--brand-gradient);
@@ -57,30 +41,47 @@
   color: transparent;
 }
 
-.section-subtitle {
-  font-size: var(--step-0);
+.section-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--pg-text-dim);
-  line-height: 1.7;
-  max-width: 620px;
+  background: var(--pg-surface);
+  border: 1px solid var(--pg-border);
+  border-radius: 100px;
+}
+.section-eyebrow .coin {
+  color: var(--brand-lime);
+  /* a few turns on arrival, then rest: an endless spin keeps the whole page redrawing */
+  animation: coin-spin 3s linear 3;
+}
+@keyframes coin-spin {
+  0% { transform: scaleX(1); }
+  50% { transform: scaleX(0.15); }
+  100% { transform: scaleX(1); }
 }
 
-/* ---------- Layout ---------- */
-.home-games {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+.section-subtitle {
+  font-size: 0.95rem;
+  color: var(--pg-text-dim);
+  line-height: 1.5;
 }
 
-.home-games__toolbar {
+.games-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 14px;
+  flex: 0 1 380px;
+  min-width: 280px;
 
-  ::ng-deep app-game-filter {
-    flex: 1 1 360px;
-    max-width: 560px;
+  app-game-filter {
+    flex: 1;
+    min-width: 0;
   }
 }
 
@@ -88,14 +89,15 @@
   font-family: var(--font-mono);
   font-size: 0.78rem;
   letter-spacing: 0.05em;
-  color: var(--pg-text-faint);
+  color: var(--pg-text-dim);
   white-space: nowrap;
 }
 
+/* ---------- Grid: as many columns as fit (4 on a laptop, 5 on a big screen) ---------- */
 .home-games__grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
 }
 
 .home-games__empty {
@@ -118,7 +120,7 @@
 }
 
 /* Filter theming (component exposes CSS vars) */
-::ng-deep .home-games app-game-filter {
+app-game-filter {
   --primary-color: #7c3aed;
   --focus-color: #22d3ee;
   --border-color: rgba(124, 58, 237, 0.35);
@@ -130,7 +132,8 @@
   --clear-button-hover: #fb7185;
 }
 
-:host-context(:not([data-theme="dark"])) ::ng-deep .home-games app-game-filter {
+/* :root, because a bare :not([data-theme]) also matches <body> and would win in dark mode */
+:host-context(:root:not([data-theme="dark"])) app-game-filter {
   --border-color: rgba(124, 58, 237, 0.25);
   --input-background: rgba(255, 255, 255, 0.85);
   --text-primary: #14141f;
@@ -153,17 +156,37 @@
 }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 1024px) {
-  .home-games__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 1100px) {
+  .games-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .games-toolbar {
+    flex: none;
+    max-width: 480px;
   }
 }
 
 @media (max-width: 768px) {
-  .games-section {
-    padding-top: 24px;
+  .games-heading {
+    padding-right: 52px; /* clear of the theme toggle */
+  }
+  .games-toolbar {
+    max-width: none;
   }
   .home-games__grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 560px) {
+  .section-eyebrow {
+    font-size: 0.62rem;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+  .home-games__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

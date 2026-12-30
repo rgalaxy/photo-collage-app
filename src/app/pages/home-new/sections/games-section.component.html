@@ -1,28 +1,29 @@
 <div class="games-section">
   <div class="section-content">
     <header class="games-head">
-      <p class="section-eyebrow"><span class="coin">◉</span> arcade · built with angular</p>
-      <h2 class="section-title">
-        <span class="grad">Press start.</span>
-      </h2>
-      <p class="section-subtitle">
-        A little corner of the site where the gamer in me ships playable things.
-        Hover a cabinet, then jump in.
-      </p>
-    </header>
+      <div class="games-intro">
+        <div class="games-heading">
+          <h2 class="section-title">
+            <span class="grad">Press start.</span>
+          </h2>
+          <p class="section-eyebrow"><span class="coin">◉</span> arcade · built with angular</p>
+        </div>
+        <p class="section-subtitle">
+          A little corner of the site where the gamer in me ships playable things.
+          Pick a cabinet and jump in.
+        </p>
+      </div>
 
-    <div class="home-games">
-      <div class="home-games__toolbar">
+      <div class="games-toolbar">
         <app-game-filter (filterChange)="onFilterChange($event)"></app-game-filter>
         <span class="games-count">{{ filteredGames().length }} titles</span>
       </div>
+    </header>
 
-      <div class="home-games__grid" role="list">
-        @for (
-          game of filteredGames();
-          track trackByGameId(i, game);
-          let i = $index
-        ) {
+    <!-- Built on the first visit, so other sections never download the covers -->
+    @if (opened()) {
+      <div class="home-games__grid" role="list" #grid>
+        @for (game of filteredGames(); track game.id; let i = $index) {
           <app-home-game-card
             [game]="game"
             [tabindex]="getCardTabIndex(i)"
@@ -31,20 +32,20 @@
           ></app-home-game-card>
         }
       </div>
+    }
 
-      @if (filteredGames().length === 0) {
-        <div class="home-games__empty">
-          <h3>No games found</h3>
-          <p>Try adjusting your search to find more games.</p>
-        </div>
-      }
+    @if (filteredGames().length === 0) {
+      <div class="home-games__empty">
+        <h3>No games found</h3>
+        <p>Try adjusting your search to find more games.</p>
+      </div>
+    }
 
-      <div
-        id="games-live-region"
-        class="sr-only"
-        aria-live="polite"
-        aria-atomic="true"
-      ></div>
-    </div>
+    <div
+      id="games-live-region"
+      class="sr-only"
+      aria-live="polite"
+      aria-atomic="true"
+    ></div>
   </div>
 </div>

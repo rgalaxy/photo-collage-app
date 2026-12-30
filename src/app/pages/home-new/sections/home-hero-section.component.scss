@@ -41,7 +41,6 @@
   background: var(--pg-surface);
   border: 1px solid var(--pg-border);
   border-radius: 100px;
-  backdrop-filter: blur(8px);
 }
 
 .status-dot {
@@ -188,7 +187,6 @@
   color: var(--pg-text);
   background: var(--pg-surface);
   border-color: var(--pg-border-strong);
-  backdrop-filter: blur(8px);
 }
 .btn-ghost:hover {
   background: var(--pg-surface-strong);
@@ -274,7 +272,6 @@
   background: rgba(7, 7, 13, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 100px;
-  backdrop-filter: blur(10px);
   transform: translateZ(60px);
 }
 .tag-dot {

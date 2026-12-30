@@ -1,7 +1,8 @@
 <article
   class="home-game-card"
   appTilt
-  [tiltMax]="7"
+  [tiltMax]="5"
+  [tiltLift]="8"
   [class.is-coming-soon]="game.isComingSoon"
   role="button"
   [attr.tabindex]="tabindex"
@@ -11,7 +12,18 @@
 >
   <div class="card-media">
     @if (!game.isComingSoon) {
-      <img [src]="game.imageUrl" [alt]="game.title" loading="lazy" class="media-img" />
+      <img
+        class="media-img"
+        loading="lazy"
+        decoding="async"
+        width="480"
+        height="270"
+        sizes="(max-width: 560px) 46vw, (max-width: 768px) 30vw, 290px"
+        [srcset]="coverSrcset"
+        [src]="game.imageUrl"
+        [alt]="game.title"
+        (error)="onCoverError($event)"
+      />
     } @else {
       <div class="media-placeholder" aria-hidden="true">
         <span class="lock">▢</span>
@@ -19,33 +31,23 @@
       </div>
     }
 
-    <div class="media-scanlines" aria-hidden="true"></div>
     <div class="media-spotlight" aria-hidden="true"></div>
     <div class="media-glow" aria-hidden="true"></div>
+
+    <p class="card-tags">{{ tagLine }}</p>
 
     @if (game.isComingSoon) {
       <div class="coming-soon-badge">In&nbsp;dev</div>
     } @else {
       <div class="play-pill" aria-hidden="true">
         <span class="play-tri"></span>
-        <span>PLAY</span>
+        <span>Insert coin</span>
       </div>
     }
   </div>
 
   <div class="card-body">
-    <div class="card-tags">
-      @for (tag of game.tags; track tag) {
-        <span class="tag">{{ tag }}</span>
-      }
-    </div>
     <h3 class="card-title">{{ game.title }}</h3>
-    <p class="card-description">{{ game.description }}</p>
-    <div class="card-footer">
-      <span class="card-action">
-        {{ game.isComingSoon ? "Preview soon" : "Insert coin" }}
-        <ng-icon name="radixArrowRight" size="14" />
-      </span>
-    </div>
+    <p class="card-description" [title]="game.description">{{ game.description }}</p>
   </div>
 </article>

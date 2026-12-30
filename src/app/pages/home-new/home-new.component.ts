@@ -71,12 +71,16 @@ export class HomeNewComponent implements OnInit, OnDestroy {
 
   // deck-navigation state
   private wheelCooldownUntil = 0;
+  private touchStartX = 0;
   private touchStartY = 0;
+  // which way a swipe may change section: 1 = next, -1 = previous
+  private touchEdge: Record<number, boolean> = { 1: false, [-1]: false };
   // require a deliberate "overscroll" past the boundary before changing section,
   // so users can comfortably rest at the bottom/top of a section first
   private overscroll = 0;
   private overscrollDir = 0;
   private lastWheelAt = 0;
+  private wheelScrolledContent = false;
   private readonly OVERSCROLL_THRESHOLD = 600;
 
   navItems: NavItem[] = [
@@ -125,6 +129,13 @@ export class HomeNewComponent implements OnInit, OnDestroy {
       // Sync with current theme state
       const currentTheme = document.documentElement.getAttribute('data-theme');
       this.isDarkMode.set(currentTheme === 'dark');
+
+      // Open directly on the linked section (coming back from a game lands on
+      // #section-games), instead of showing the hero first and fading over.
+      const linked = this.activatedRoute.snapshot.fragment?.replace('section-', '');
+      if (linked && this.navItems.some(item => item.id === linked)) {
+        this.activeSection.set(linked);
+      }
 
       // Listen to route fragments for direct section navigation
       this.activatedRoute.fragment.subscribe(fragment => {
@@ -182,26 +193,29 @@ export class HomeNewComponent implements OnInit, OnDestroy {
   private onWheel = (e: WheelEvent): void => {
     if (Math.abs(e.deltaY) < 4) return;
     const dir = e.deltaY > 0 ? 1 : -1;
+    const now = Date.now();
+    const newGesture = now - this.lastWheelAt > 220 || dir !== this.overscrollDir;
+    this.lastWheelAt = now;
+    this.overscrollDir = dir;
+    if (newGesture) {
+      this.overscroll = 0;
+      this.wheelScrolledContent = false;
+    }
+
     if (this.sectionCanAbsorb(dir)) {
       // still scrolling within the section — reset any pending intent
       this.overscroll = 0;
+      this.wheelScrolledContent = true;
       return;
     }
 
-    const now = Date.now();
-    if (now < this.wheelCooldownUntil || this.isTransitioning()) {
-      e.preventDefault();
-      return;
-    }
+    // we're at the boundary — no native overscroll bounce
+    if (e.cancelable) e.preventDefault();
+    if (now < this.wheelCooldownUntil || this.isTransitioning()) return;
+    // the tail of a fling that scrolled the content must not also change section
+    if (this.wheelScrolledContent) return;
 
-    // reset the accumulator if the user paused or reversed direction
-    if (now - this.lastWheelAt > 220 || dir !== this.overscrollDir) {
-      this.overscroll = 0;
-      this.overscrollDir = dir;
-    }
-    this.lastWheelAt = now;
     this.overscroll += Math.abs(e.deltaY);
-    e.preventDefault(); // we're at the boundary — no native overscroll bounce
 
     if (this.overscroll >= this.OVERSCROLL_THRESHOLD && this.navigateByDelta(dir)) {
       this.overscroll = 0;
@@ -210,15 +224,22 @@ export class HomeNewComponent implements OnInit, OnDestroy {
   };
 
   private onTouchStart = (e: TouchEvent): void => {
+    this.touchStartX = e.touches[0]?.clientX ?? 0;
     this.touchStartY = e.touches[0]?.clientY ?? 0;
+    // Only a swipe that STARTS at the edge may change section. Checking at the end
+    // instead threw people into the next section when a scroll reached the bottom.
+    const single = e.touches.length === 1;
+    this.touchEdge[1] = single && !this.sectionCanAbsorb(1);
+    this.touchEdge[-1] = single && !this.sectionCanAbsorb(-1);
   };
 
   private onTouchEnd = (e: TouchEvent): void => {
     const dy = this.touchStartY - (e.changedTouches[0]?.clientY ?? 0);
-    if (Math.abs(dy) < 110) return; // deliberate swipe only
+    const dx = this.touchStartX - (e.changedTouches[0]?.clientX ?? 0);
+    if (Math.abs(dy) < 110 || Math.abs(dx) > Math.abs(dy)) return; // deliberate vertical swipe only
     const dir = dy > 0 ? 1 : -1;
-    if (this.sectionCanAbsorb(dir)) return;
-    if (this.isTransitioning()) return;
+    if (!this.touchEdge[dir]) return;
+    if (this.isTransitioning() || this.showAboutModal()) return;
     this.navigateByDelta(dir);
   };
 
@@ -256,19 +277,20 @@ export class HomeNewComponent implements OnInit, OnDestroy {
       this.isTransitioning.set(true);
       // Activate the next section up front so the nav highlight + backdrop
       // palette respond instantly, then cross-fade the two.
-      nextSection.scrollTop = 0;
+      nextSection.scrollTo({ top: 0, behavior: 'instant' });
       nextSection.classList.add('active');
       this.activeSection.set(sectionId);
 
       gsap.killTweensOf([currentSection, nextSection]);
       gsap.set(nextSection, { zIndex: 2, opacity: 0, y: 26 });
-      gsap.set(currentSection, { zIndex: 1 });
+      // inactive sections are not rendered at all, so keep this one up for its fade-out
+      gsap.set(currentSection, { zIndex: 1, opacity: 1, visibility: 'visible', contentVisibility: 'visible' });
 
       gsap.timeline({
         defaults: { ease: 'power3.out' },
         onComplete: () => {
           currentSection.classList.remove('active');
-          gsap.set([currentSection, nextSection], { clearProps: 'zIndex,transform' });
+          gsap.set([currentSection, nextSection], { clearProps: 'zIndex,transform,opacity,visibility,contentVisibility' });
           this.isTransitioning.set(false);
         },
       })

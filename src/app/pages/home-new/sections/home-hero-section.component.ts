@@ -12,6 +12,8 @@ import {
   ViewChild,
   ElementRef,
   NgZone,
+  Injector,
+  effect,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
@@ -48,6 +50,8 @@ export class HomeHeroSectionComponent implements OnInit, AfterViewInit, OnDestro
 
   private platformId = inject(PLATFORM_ID);
   private zone = inject(NgZone);
+  private injector = inject(Injector);
+  private introPlayed = false;
   private rolesTl?: gsap.core.Timeline;
   private orbTweens: gsap.core.Tween[] = [];
 
@@ -57,8 +61,21 @@ export class HomeHeroSectionComponent implements OnInit, AfterViewInit, OnDestro
     if (!isPlatformBrowser(this.platformId)) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    // Defer to ensure fonts/layout are ready, then play the entrance.
-    setTimeout(() => this.zone.runOutsideAngular(() => this.intro(reduced)), 60);
+    // Play the entrance the first time the hero is shown, and rest its endless
+    // animations while another section is open.
+    effect(
+      () => {
+        const shown = !this.activeSection || this.activeSection() === 'home';
+        if (shown && !this.introPlayed) {
+          this.introPlayed = true;
+          // Defer to ensure fonts/layout are ready.
+          this.zone.runOutsideAngular(() => setTimeout(() => this.intro(reduced), 60));
+        }
+        this.rolesTl?.paused(!shown);
+        this.orbTweens.forEach(t => t.paused(!shown));
+      },
+      { injector: this.injector }
+    );
 
     if (!reduced) {
       const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -126,7 +143,8 @@ export class HomeHeroSectionComponent implements OnInit, AfterViewInit, OnDestro
         .fromTo(
           next,
           { yPercent: 110, opacity: 0 },
-          { yPercent: 0, opacity: 1, duration: 0.6, ease: 'expo.out' },
+          // immediateRender would hide the first role until its second turn
+          { yPercent: 0, opacity: 1, duration: 0.6, ease: 'expo.out', immediateRender: false },
           '<'
         );
     });

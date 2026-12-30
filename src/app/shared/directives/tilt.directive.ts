@@ -33,6 +33,8 @@ export class TiltDirective implements AfterViewInit, OnDestroy {
   private zone = inject(NgZone);
   private platformId = inject(PLATFORM_ID);
   private active = false;
+  private raf = 0;
+  private pointer = { x: 0, y: 0 };
 
   ngAfterViewInit(): void {
     if (!isPlatformBrowser(this.platformId)) return;
@@ -43,7 +45,6 @@ export class TiltDirective implements AfterViewInit, OnDestroy {
     this.active = true;
     const node = this.el.nativeElement;
     node.style.transformStyle = 'preserve-3d';
-    node.style.willChange = 'transform';
     node.style.transition = 'transform 0.5s var(--ease-out-expo, cubic-bezier(0.16,1,0.3,1))';
 
     this.zone.runOutsideAngular(() => {
@@ -55,6 +56,7 @@ export class TiltDirective implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     if (!this.active) return;
+    if (this.raf) cancelAnimationFrame(this.raf);
     const node = this.el.nativeElement;
     node.removeEventListener('pointerenter', this.onEnter);
     node.removeEventListener('pointermove', this.onMove);
@@ -62,15 +64,25 @@ export class TiltDirective implements AfterViewInit, OnDestroy {
   }
 
   private onEnter = () => {
+    const node = this.el.nativeElement;
+    // only the hovered card needs its own GPU layer
+    node.style.willChange = 'transform';
     // snappier while tracking the pointer
-    this.el.nativeElement.style.transition = 'transform 0.12s ease-out';
+    node.style.transition = 'transform 0.12s ease-out';
   };
 
   private onMove = (e: PointerEvent) => {
+    this.pointer.x = e.clientX;
+    this.pointer.y = e.clientY;
+    if (!this.raf) this.raf = requestAnimationFrame(this.applyTilt);
+  };
+
+  private applyTilt = () => {
+    this.raf = 0;
     const node = this.el.nativeElement;
     const rect = node.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
+    const px = (this.pointer.x - rect.left) / rect.width;
+    const py = (this.pointer.y - rect.top) / rect.height;
     const rx = (0.5 - py) * this.tiltMax * 2;
     const ry = (px - 0.5) * this.tiltMax * 2;
     node.style.setProperty('--mx', px.toFixed(3));
@@ -80,7 +92,10 @@ export class TiltDirective implements AfterViewInit, OnDestroy {
   };
 
   private onLeave = () => {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
     const node = this.el.nativeElement;
+    node.style.willChange = '';
     node.style.transition = 'transform 0.5s var(--ease-out-expo, cubic-bezier(0.16,1,0.3,1))';
     node.style.transform = 'perspective(900px) rotateX(0) rotateY(0) translateZ(0)';
   };

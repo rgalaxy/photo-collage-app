@@ -5,6 +5,7 @@
     [paletteShift]="sectionShift()"
     [intensity]="bgIntensity()"
     [dark]="isDarkMode()"
+    [still]="activeSection() !== 'home' || showAboutModal()"
   ></app-webgl-bg>
   <div class="bg-scrim" aria-hidden="true"></div>
 
@@ -38,7 +39,7 @@
     <!-- HOME Section -->
     <section
       id="section-home"
-      class="section active"
+      class="section"
       [class.active]="activeSection() === 'home'"
     >
       <app-home-hero-section
