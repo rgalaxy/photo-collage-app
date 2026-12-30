@@ -63,6 +63,11 @@ export const routes: Routes = [
       import('./pages/juragan-kebun-game/juragan-kebun-game.component').then(m => m.JuraganKebunGameComponent),
   },
   {
+    path: 'mended-sea-game',
+    loadComponent: () =>
+      import('./pages/mended-sea-game/mended-sea-game.component').then(m => m.MendedSeaGameComponent),
+  },
+  {
     path: 'event/chloe-1st-birthday',
     loadComponent: () =>
       import('./pages/chloe-birthday/chloe-birthday.component').then(m => m.ChloeBirthdayComponent),

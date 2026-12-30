@@ -446,6 +446,54 @@ export class SupabaseService {
     return data && data.length > 0 ? data[0] : null;
   }
 
+  // The Mended Sea Methods
+  // ---------------------------------------------------------------------------
+  // One append-only row per signed run. The caller makes the id, so a retry can
+  // never add the same run twice. See
+  //   supabase/migrations/20261230000000_create_mended_sea_scores.sql
+  async insertMendedSeaScore(run: {
+    id: string;
+    playerName: string;
+    score: number;
+    fishCount: number;
+    mends: number;
+    dragons: number;
+    shattered: number;
+  }) {
+    const { error } = await this.supabase.from('mended_sea_scores').insert([
+      {
+        id: run.id,
+        player_name: run.playerName,
+        score: run.score,
+        fish_count: run.fishCount,
+        mends: run.mends,
+        dragons: run.dragons,
+        shattered: run.shattered,
+      },
+    ]);
+
+    // 23505: this id is already there, so an earlier try did arrive.
+    if (error && error.code !== '23505') {
+      console.error('Insert mended sea score error:', error);
+      throw error;
+    }
+  }
+
+  // Finest seas (global leaderboard).
+  async getMendedSeaHighScores(limit: number = 10) {
+    const { data, error } = await this.supabase
+      .from('mended_sea_scores')
+      .select('id, player_name, score, fish_count, mends, dragons')
+      .order('score', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      console.error('Fetch mended sea scores error:', error);
+      throw error;
+    }
+    return data;
+  }
+
   // Juragan Kebun Methods
   // ---------------------------------------------------------------------------
   // One append-only row per finished run. `score` is the final cash in thousands

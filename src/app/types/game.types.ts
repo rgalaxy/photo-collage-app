@@ -76,6 +76,14 @@ export const GAMES: GameItem[] = [
     route: '/juragan-kebun-game'
   },
   {
+    id: 'mended-sea-game',
+    title: 'The Mended Sea',
+    description: 'A five-minute aquarium of living porcelain. Hungry fish crack, gold mends them, and every golden scar makes them worth more. Fight off cast-iron intruders and find out what happens to a koi mended three times.',
+    tags: ['single-player', 'simulation', 'action'],
+    imageUrl: '/assets/images/game-covers/mended-sea-cover.webp',
+    route: '/mended-sea-game'
+  },
+  {
     id: 'snake-game',
     title: 'Snake Game',
     description: 'The timeless snake game with smooth controls and increasing difficulty.',

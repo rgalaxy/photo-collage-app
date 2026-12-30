@@ -1,0 +1,179 @@
+<div class="ms on-{{ screen() }}">
+  @if (showShell()) {
+    <app-game-shell title="The Mended Sea" />
+  }
+
+  <main #frame class="frame">
+    <canvas #canvas class="sea" [attr.aria-label]="screen() === 'playing' ? 'The sea. Tap the water to feed, tap iron creatures to hit them.' : null" [attr.role]="screen() === 'playing' ? 'application' : 'presentation'"></canvas>
+    <div #cursor class="cursor" [class.mallet]="overIron()" aria-hidden="true"><img [src]="(overIron() ? icons().mallet : icons().brush) ?? ''" alt="" /></div>
+
+    @if (loading()) {
+      <div class="loading" role="status">
+        <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="46" pathLength="100" /></svg>
+        <p>Firing the kiln</p>
+      </div>
+    }
+    @if (broken()) {
+      <div class="loading"><p>This game needs WebGL 2, and this browser does not offer it. Try a recent version of Chrome, Edge, Firefox or Safari.</p></div>
+    }
+
+    <!-- ================================ HOME ================================ -->
+    @if (screen() === 'home' && !loading() && !broken()) {
+      <section class="home">
+        <h2 class="title" aria-label="The Mended Sea">
+          <svg viewBox="0 0 672 330" aria-hidden="true">
+            <defs>
+              <clipPath id="ms-title"><text x="4" y="138">The Mended</text><text x="0" y="306" class="big">Sea</text></clipPath>
+              <linearGradient id="ms-gold" x1="0" x2="1"><stop offset="0" stop-color="#ffe7a3" /><stop offset=".45" stop-color="#f2ab32" /><stop offset="1" stop-color="#ffd878" /></linearGradient>
+            </defs>
+            <g class="letters"><text x="4" y="138">The Mended</text><text x="0" y="306" class="big">Sea</text></g>
+            <g clip-path="url(#ms-title)" class="seams">
+              <path pathLength="1" d="M-10 92 L48 70 L92 104 L150 58 L206 96 L262 74 L322 118 L384 66 L446 102 L508 72 L560 110 L650 60" />
+              <path pathLength="1" d="M92 104 L108 150 M206 96 L190 30 M322 118 L352 150 M446 102 L470 40 M384 66 L372 20" />
+              <path pathLength="1" d="M-10 262 L56 220 L104 258 L168 206 L236 250 L292 212 L380 262" />
+              <path pathLength="1" d="M56 220 L40 170 M104 258 L120 320 M236 250 L252 320 M168 206 L186 160 M292 212 L300 170" />
+            </g>
+          </svg>
+        </h2>
+        <p class="tagline">Your fish are porcelain. Hunger cracks them, gold heals them, and every golden scar makes them worth more.</p>
+        <div class="actions">
+          <button class="btn main" type="button" (click)="play()">Start <small>{{ minutes }} minutes</small></button>
+          <button class="btn" type="button" (click)="openPanel('how')">How to play</button>
+          <button class="btn" type="button" (click)="openPanel('board')">Leaderboard</button>
+        </div>
+        @if (store.best()) { <p class="best">Your best sea: <b>{{ store.best() | number }}</b></p> }
+      </section>
+    }
+
+    <!-- =============================== PLAYING =============================== -->
+    @if (screen() === 'playing' && hud(); as h) {
+      <div class="bar">
+        <div class="purse plate" [attr.aria-label]="h.money + ' coins'">
+          <span class="mon" aria-hidden="true"></span>
+          <b>{{ h.money | number }}</b>
+        </div>
+        <app-sea-clock [clock]="h.clock" [share]="h.share" [chapter]="h.chapter" [hurry]="h.hurry" />
+        <div class="right">
+          <div class="worth plate" [attr.aria-label]="'Your sea is worth ' + h.worth"><small>Worth</small><b>{{ h.worth | number }}</b></div>
+          <button class="round plate" type="button" (click)="pause()" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13" /></svg></button>
+        </div>
+      </div>
+
+      <div class="dock" role="toolbar" aria-label="Shelf">
+        @for (t of h.tiles; track t.id) {
+          <button class="tile" type="button" [class.glazed]="t.can" [class.tool]="t.tool" [class.max]="t.cost === null" (click)="buy(t.id)" [attr.aria-disabled]="!t.can" [attr.aria-keyshortcuts]="t.key"
+            [attr.aria-label]="t.name + (t.cost === null ? ', fully upgraded' : ', ' + t.cost + ' coins') + '. ' + t.about">
+            <img [src]="icons()[t.id] ?? ''" alt="" draggable="false" />
+            <span class="name">{{ t.name }}</span>
+            <span class="price">@if (t.cost === null) { full } @else { <i aria-hidden="true"></i>{{ t.cost | number }} }</span>
+            @if (t.count) { <span class="count">{{ t.count }}</span> }
+            <kbd aria-hidden="true">{{ t.key }}</kbd>
+            <span class="about" aria-hidden="true">{{ t.about }}</span>
+          </button>
+          @if (t.key === 4) { <span class="gap" aria-hidden="true">{{ h.fish }}/{{ tankLimit }}</span> }
+        }
+      </div>
+    }
+
+    @if (screen() === 'playing') {
+      <div class="messages" aria-live="polite">
+        @for (b of banner() ? [banner()!] : []; track b.n) { <div class="banner is-{{ b.tone }}"><strong>{{ b.title }}</strong><span>{{ b.line }}</span></div> }
+        @for (t of toast() ? [toast()!] : []; track t.n) { <p class="toast {{ t.tone }}">{{ t.text }}</p> }
+      </div>
+      @if (hint()) { <p class="hint" aria-live="polite">{{ hint() }}</p> }
+    }
+
+    <!-- ================================= END ================================= -->
+    @if (screen() === 'end') {
+      <section class="end" (click)="skip()">
+        <div class="sheet">
+          <h2>The appraisal</h2>
+          <ul class="lines">
+            @for (l of lines(); track l.label; let i = $index) {
+              <li [class.in]="i < shown()">
+                <span class="pic">@if (l.icon) { <img [src]="icons()[l.icon] ?? ''" alt="" /> } @else if (l.kind === 'dragon') { <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 22c4 5 9 3 10-2s-4-7-1-11 10-3 12 1c1 3-1 5-3 5" /><path d="M25 10l4-5M22 8l1-5" /><circle cx="24" cy="12" r="1.2" /></svg> } @else { <span class="mon" aria-hidden="true"></span> }</span>
+                <span class="what"><b>{{ l.label }}</b><small>{{ l.note }}</small></span>
+                <span class="sum">{{ l.value | number }}</span>
+              </li>
+            }
+          </ul>
+          <div class="total"><span>Your sea is worth</span><b>{{ total() | number }}</b></div>
+          @if (rank(); as r) {
+            <div class="verdict">
+              <span class="seal" aria-hidden="true"><svg viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="9" /><path d="M14 36c8-14 22-14 30-3l8-7v18l-8-6c-8 9-22 9-30-2z" /><path class="crack" d="M22 24l7 8-4 6 8 8" /><circle cx="22" cy="34" r="2" /></svg></span>
+              <h3>{{ r.title }}</h3>
+              <p>{{ r.line }}@if (isBest()) { <b> Your best sea so far.</b> }</p>
+              @if (stats(); as s) { <p class="facts">{{ s.mends }} mended, {{ s.masters }} at the last moment, {{ s.lost }} shattered, {{ s.slain }} iron beaten</p> }
+              @if (saving() === 'idle' || saving() === 'busy') {
+                <form (ngSubmit)="save()">
+                  <label for="ms-name">Sign the leaderboard</label>
+                  <div><input id="ms-name" name="name" maxlength="18" autocomplete="nickname" placeholder="Your name" [ngModel]="playerName()" (ngModelChange)="playerName.set($event)" />
+                  <button class="btn main" type="submit" [disabled]="!playerName().trim() || saving() === 'busy'">{{ saving() === 'busy' ? 'Signing' : 'Sign' }}</button></div>
+                </form>
+              } @else {
+                @if (saving() === 'later') { <p class="note">The leaderboard cannot be reached. Your score is kept on this device and will be sent next time.</p> }
+                <ng-container [ngTemplateOutlet]="scores" />
+              }
+              <div class="actions"><button class="btn" [class.main]="saving() === 'done' || saving() === 'later'" type="button" (click)="play()">Play again</button><button class="btn" type="button" (click)="goHome()">Title screen</button></div>
+            </div>
+          } @else { <p class="note">Tap to skip</p> }
+        </div>
+      </section>
+    }
+
+    <!-- ================================ PANELS ================================ -->
+    @if (panel() !== 'none') {
+      <div class="veil" [class.shut]="screen() === 'playing'" (click)="closePanel()">
+        @if (panel() === 'count') { @for (n of [count3()]; track $index) { <p class="count-in" role="timer" aria-live="assertive">{{ n }}</p> } }
+        @else {
+        <section class="sheet is-{{ panel() }}" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+          @switch (panel()) {
+            @case ('pause') {
+              <h2>Paused</h2>
+              <div class="stack">
+                <button class="btn main" type="button" (click)="closePanel()">Keep playing</button>
+                <button class="btn" type="button" (click)="openFromPause('how')">How to play</button>
+                <button class="btn" type="button" (click)="toggleMusic()" [attr.aria-pressed]="store.musicOn()">Music {{ store.musicOn() ? 'on' : 'off' }}</button>
+                <button class="btn" type="button" (click)="toggleSound()" [attr.aria-pressed]="!soundOff()">All sound {{ soundOff() ? 'off' : 'on' }}</button>
+                <button class="btn" type="button" (click)="play()">Start over</button>
+                <button class="btn" type="button" (click)="goHome()">Leave this sea</button>
+              </div>
+            }
+            @case ('how') {
+              <h2>How to play</h2>
+              <ul class="how">
+                <li><img [src]="icons().drop ?? ''" alt="" /><p><b>Feed them gold.</b> Tap the water and the nearest hungry fish takes the drop. Each tap costs {{ feedCost }}.</p></li>
+                <li><img [src]="icons().goldfish ?? ''" alt="" /><p><b>Let them crack, if you dare.</b> Any unfed fish cracks. Wait for a ring to close around it, then feed it: the crack turns to gold and adds 50%, up to three times. Too early gives no gold, too late and it shatters.</p></li>
+                <li><img [src]="icons().koi ?? ''" alt="" /><p><b>Watch the koi.</b> Something happens when you mend one three times. There is room for {{ maxDragons }}.</p></li>
+                <li><img [src]="icons().mallet ?? ''" alt="" /><p><b>Iron breaks porcelain.</b> When it comes, tap it until it falls apart.</p></li>
+                <li><img [src]="icons().hermit ?? ''" alt="" /><p><b>Fill the sea.</b> After {{ minutes }} minutes the appraiser prices every living fish. The first {{ fullPrice }} of a kind pay in full, the rest half, and owning all four kinds adds 15%. Coins you keep are worth little, so spend them.</p></li>
+              </ul>
+              <p class="note keys">Keys 1 to 7 buy from the shelf. Esc pauses.</p>
+              <button class="btn main" type="button" (click)="closePanel()">Got it</button>
+            }
+            @case ('board') {
+              <h2>Finest seas</h2>
+              <ng-container [ngTemplateOutlet]="scores" />
+              <button class="btn main" type="button" (click)="closePanel()">Close</button>
+            }
+          }
+        </section>
+        }
+      </div>
+    }
+  </main>
+</div>
+
+<ng-template #scores>
+  @if (board() === 'loading') { <p class="note">Unrolling the scroll…</p> }
+  @else {
+    @if (board() === 'failed') { <p class="note">The shared leaderboard cannot be reached right now.@if (rows().length) { These are the scores on this device. }</p> }
+    @if (rows().length) {
+      <ol class="board">
+        @for (r of rows(); track r.id; let i = $index) {
+          <li [class.mine]="r.mine"><span class="no">{{ i + 1 }}</span><span class="who"><b>{{ r.name }}</b><small>{{ r.mends }} mended@if (r.dragons) {, {{ r.dragons }} {{ r.dragons === 1 ? 'dragon' : 'dragons' }}}</small></span><span class="sum">{{ r.score | number }}</span></li>
+        }
+      </ol>
+    } @else if (board() === 'ready') { <p class="note">Nobody has signed yet. The first line is yours.</p> }
+  }
+</ng-template>
