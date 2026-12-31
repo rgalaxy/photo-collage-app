@@ -1,0 +1,195 @@
+<div class="fg on-{{ screen() }}">
+  @if (screen() !== 'playing') { <app-game-shell [title]="title" /> }
+
+  <main #frame class="frame">
+    <div #bay class="bay" aria-hidden="true"></div>
+
+    @if (loading()) {
+      <div class="cover" role="status"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M4 24q14-16 28 0t28 0 28 0 28 0" pathLength="100" /></svg><p>{{ text.loading }}</p></div>
+    }
+    @if (broken()) { <div class="cover"><p>{{ text.broken }}</p></div> }
+
+    <!-- ================================ HOME ================================ -->
+    @if (screen() === 'home' && !loading() && !broken()) {
+      <section class="home">
+        <h2 class="logo" [attr.aria-label]="title">@for (word of title.split(' '); track $index; let w = $index) { <span class="word" aria-hidden="true">@for (letter of word.split(''); track $index) { <i [style.--n]="$index + w * 3">{{ letter }}</i> }</span> }</h2>
+        @if (online.back()) { <button class="btn main" type="button" [disabled]="online.busy()" (click)="go('comeBack')">{{ net.back }}</button> }
+        <button class="btn" type="button" [class.main]="!online.back()" [disabled]="online.busy()" (click)="go('quick')">@if (online.busy()) { {{ net.busy }} } @else { {{ net.quick }} <small>{{ net.quickNote }}</small> }</button>
+        <div class="pair">
+          <button class="btn" type="button" [disabled]="online.busy()" (click)="friends(true)">{{ net.friends }}</button>
+          <button class="btn" type="button" (click)="play()">{{ text.play }} <small>{{ text.playNote }}</small></button>
+        </div>
+        @if (online.notice()) { <p class="notice" role="alert">{{ online.notice() }}</p> }
+        <div class="options">
+          <button class="switch" type="button" role="switch" [attr.aria-checked]="saved().relaxed" (click)="keep({ relaxed: !saved().relaxed })"><i class="knob" aria-hidden="true"></i><span><b>{{ text.relaxed }}</b> <small>{{ text.relaxedNote }}</small></span></button>
+          <button class="round" type="button" aria-controls="fg-sound" [attr.aria-expanded]="mixer()" [attr.aria-label]="text.sound" (click)="openMixer()"><ng-container [ngTemplateOutlet]="speaker" /></button>
+        </div>
+        @if (mixer()) {
+          <div id="fg-sound" class="mixer">
+            <label>{{ text.music }} <input type="range" min="0" max="1" step="0.1" [value]="saved().music" (input)="setVolume('music', $event)" /></label>
+            <label>{{ text.effects }} <input type="range" min="0" max="1" step="0.1" [value]="saved().effects" (input)="setVolume('effects', $event)" /></label>
+            <button class="btn small" type="button" (click)="toggleSound()">{{ soundOff() ? text.soundOn : text.soundOff }}</button>
+          </div>
+        }
+        @if (!mixer() && !online.notice()) { <p class="tagline">@if (saved().best) { {{ text.best }}: <b>{{ saved().best }}</b> } @else { {{ text.tagline }} }</p> }
+      </section>
+      <fg-rods class="tackle" [rod]="saved().rod" [folded]="true" (pick)="pickRod($event)" />
+    }
+
+    <!-- ============================ WITH OTHERS ============================= -->
+    @if (screen() === 'friends') {
+      <section class="over">
+        <div class="sheet friends">
+          <h2>{{ net.friends }}</h2>
+          <button class="btn main" type="button" [disabled]="online.busy()" (click)="go('make')">{{ online.busy() ? net.busy : net.make }}</button>
+          <form (submit)="$event.preventDefault(); joinRoom(code.value)">
+            <label for="fg-code">{{ net.or }}</label>
+            <input #code id="fg-code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" [attr.aria-label]="net.code" />
+            <button class="btn small" type="submit" [disabled]="online.busy()">{{ net.join }}</button>
+          </form>
+          @if (online.notice()) { <p class="notice" role="alert">{{ online.notice() }}</p> }
+          <button class="btn small" type="button" (click)="friends(false)">{{ text.leave }}</button>
+        </div>
+      </section>
+    }
+    @if (screen() === 'lobby' && online.room(); as r) {
+      <section class="over">
+        <fg-lobby [room]="r" [me]="online.mine()!.s" [count]="online.count()" [bored]="online.bored()" [relaxed]="saved().relaxed" [rod]="saved().rod" [problem]="online.nameProblem()"
+          (options)="online.options($event)" (start)="online.start()" (leave)="leave()" (practice)="play()" (rename)="online.rename($event)" (relax)="keep({ relaxed: $event })" (pickRod)="pickRod($event)" />
+      </section>
+    }
+
+    <!-- =============================== PLAYING =============================== -->
+    @if (screen() === 'playing') {
+      <button class="surface" type="button" [attr.aria-label]="action()" (pointerdown)="press($event)" (pointerup)="lift($event)" (pointercancel)="lift($event)" (lostpointercapture)="lift($event)" (contextmenu)="$event.preventDefault()"></button>
+
+      @if (phase() === 'ready' && (!count() || count() === net.go)) {
+        <div class="signs">
+          @for (s of signs(); track s.zone; let i = $index) {
+            <button class="sign" type="button" [class.hot]="s.zone === hot()" [style.left.px]="s.x" [style.top.px]="s.y" [style.--n]="i" [attr.aria-label]="text.zones[s.zone] + ', ' + text.zoneNotes[s.zone] + (stock() ? ', ' + text.stock[stock()![s.zone]] : '') + (s.zone === hot() ? ', ' + text.hotBadge : '')" (click)="castInto(s.zone)">
+              @if (stock(); as now) {
+                <span class="school" [class.low]="now[s.zone] === 'low'">@for (n of small; track n) { <svg viewBox="0 0 40 24" aria-hidden="true" [class.off]="n >= left[now[s.zone]]"><path d="M2 12C8 2 20 1 29 10L38 3.5C36 9 36 15 38 20.5L29 14C20 23 8 22 2 12Z" /></svg> }</span>
+              } @else {
+                <svg viewBox="0 0 40 24" aria-hidden="true" [style.width.px]="20 + i * 8"><path d="M2 12C8 2 20 1 29 10L38 3.5C36 9 36 15 38 20.5L29 14C20 23 8 22 2 12Z" /><circle cx="11" cy="10" r="2.2" /></svg>
+              }
+              {{ text.zones[s.zone] }}<kbd>{{ i + 1 }}</kbd>
+              @if (s.zone === hot()) { <em>{{ text.hotBadge }}</em> }
+            </button>
+          }
+        </div>
+      }
+
+      <div class="bar">
+        <div #purse class="pill purse"><svg viewBox="-94 -48 168 86" aria-hidden="true"><image [attr.href]="pictures.anchovy" x="-94" y="-48" width="168" height="86" /></svg><span class="sr">{{ text.score }}</span><b>{{ score() }}</b></div>
+        <div class="pill clock" [class.hurry]="hurry()"><span class="sr">{{ text.timeLeft }}</span><b>{{ clock() }}</b></div>
+        <div class="tools">
+          <button class="round" type="button" (click)="toggleSound()" [attr.aria-label]="soundOff() ? text.soundOn : text.soundOff"><ng-container [ngTemplateOutlet]="speaker" /></button>
+          <button class="round" type="button" (click)="leave()" [attr.aria-label]="text.quit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg></button>
+        </div>
+      </div>
+
+      @if (versus() && online.room(); as r) {
+        <fg-ranks class="ranks" [class.aside]="!!cards()" [mates]="r.players" [me]="online.mine()!.s" [starts]="r.starts" [now]="online.now()" [(open)]="expanded" />
+        @if (r.sabotage && phase() !== 'over') { <fg-tricks [room]="r" [mine]="online.mine()!" [now]="online.now()" [taught]="taught() || !!bother()" (use)="useTrick($event)" (early)="say(net.refused['early'])" /> }
+        @for (c of count() ? [{ word: count() }] : []; track c.word) { <p class="count" aria-hidden="true">{{ c.word }}</p> }
+      }
+
+      <!-- What is going on, from top to bottom. Nothing here can cover anything else. -->
+      <div class="news" [class.beside]="versus()">
+        @if (online.room() && !versus()) { <p class="waiting">{{ online.count() === null ? net.waiting : net.soon(online.count()!) }}</p> }
+        @for (h of happening(); track h.now) {
+          @let e = h.now;
+          <div class="event {{ e }}">
+            <strong>{{ text.events[e][0] }}</strong>
+            @if (e === 'duel' && foe(); as f) {
+              <div #rope class="rope" role="img" [attr.aria-label]="net.pulling(net.you, f.name)">
+                <img [src]="portrait(self()?.c ?? 0, 'smile')" alt="" /><span class="pull"><i></i><img [src]="tricksOf.giant" alt="" /></span><img [src]="portrait(f.c, 'smile')" alt="" />
+                <b>{{ net.you }}</b><u></u><b>{{ f.name }}</b>
+              </div>
+            }
+            @if (rivalry(); as line) { <b class="line">{{ line }}</b> } @else if (e === 'hunt') { <span class="meter" aria-hidden="true"><i [style.width.%]="huntShare()"></i><b>{{ hunted() }}/{{ goal }}</b></span> }
+            @if (text.events[e][1] && !rivalry()) { <small>{{ text.events[e][1] }}</small> }
+          </div>
+        }
+        @if (tricksOpen() ? null : cards(); as list) {
+          <div class="offer">
+            <p>{{ text.pick }}</p>
+            @for (u of list; track u; let i = $index) {
+              <button class="gift" type="button" [style.--n]="i" (click)="choose(u)"><img [src]="gifts[u]" alt="" /><strong>{{ text.upgrades[u][0] }}</strong><span>{{ text.upgrades[u][1] }}</span><kbd>{{ i + 4 }}</kbd></button>
+            }
+          </div>
+        }
+        @if (card(); as c) {
+          <div class="card" [class.rare]="c.rare">
+            <img [src]="pictures[c.fish]" alt="" />
+            <div>
+              @if (c.rare) { <em class="ribbon">{{ text.rare }}</em> }
+              <strong>{{ text.fish[c.fish] }}</strong><span #plus class="plus">+{{ c.points }}</span>
+            </div>
+            @if (c.extras.length || c.chest || c.stolen || c.saved) {
+              <ul>@for (x of c.extras; track x) { <li class="{{ x }}">@if (x === 'streak') { {{ streak() }} }{{ text.extras[x] }}</li> } @if (c.chest) { <li class="chest"><img [src]="chestPicture" alt="" />{{ c.filled ? net.chestFull : text.chest }}</li> } @if (c.stolen && c.by) { <li class="robbed"><img [src]="tricksOf.seagull" alt="" />{{ net.stolen(nameOf(c.by), c.stolen) }}</li> } @else if (c.saved) { <li class="kept"><img [src]="tricksOf.seagull" alt="" />{{ net.saved }}</li> }</ul>
+            }
+          </div>
+        }
+        @for (p of prank() ? [prank()!] : []; track p.n) {
+          <div class="prank" [class.hurt]="p.hurt"><img [src]="portrait(p.color, p.look)" alt="" /><p>@if (p.sub) { <em>{{ p.sub }}</em> }{{ p.text }}@if (p.note) { <small>{{ p.note }}</small> }</p><img class="what" [src]="tricksOf[p.card]" alt="" /></div>
+        }
+        @for (m of note() ? [note()!] : []; track m.n) { <p class="note">{{ m.text }}</p> }
+      </div>
+      <span #flyer class="flyer" aria-hidden="true"></span>
+
+      @if (phase() === 'reeling' || phase() === 'duel') {
+        <div #gauge class="gauge" [class.fight]="phase() === 'duel'" aria-hidden="true" [style.--from]="green()[0]" [style.--to]="green()[1]" [style.--wide]="gold">
+          <div class="tube">
+            <span class="zone"></span>
+            <svg class="danger" viewBox="0 0 40 30"><path d="M4 22l8-12 8 12 8-12 8 12" /></svg>
+            <span class="band"><svg viewBox="-12 -12 24 24"><path d="M0 -10L2.9 -3.2 10 -2.6 4.6 2.2 6.2 9.2 0 5.4 -6.2 9.2 -4.6 2.2 -10 -2.6 -2.9 -3.2Z" /></svg></span>
+            <span class="needle"></span>
+          </div>
+          <div class="basket"><span></span></div>
+          <div class="spill">@for (i of [1, 2, 3, 4, 5, 6]; track i) { <img [src]="blot" alt="" /> }</div>
+        </div>
+      }
+
+      @if (bother(); as b) {
+        <p class="shoo"><img [src]="tricksOf[b.card]" alt="" /><b>{{ text.hints.shoo }}</b><i [style.--share]="b.share"></i></p>
+      } @else if (hint(); as h) {
+        <p class="hint {{ h.tone }}" [class.hold]="h.hold"><svg viewBox="0 0 32 36" aria-hidden="true"><path d="M11.5 19V6.5a3 3 0 0 1 6 0V15l7.2 1.7a4 4 0 0 1 3 4.6l-1.3 7.2a6 6 0 0 1-5.9 5h-5.2a6 6 0 0 1-4.7-2.3L4.3 23.4a2.7 2.7 0 0 1 4-3.6z" /></svg>{{ h.text }}</p>
+      }
+      <p class="sr" aria-live="assertive">{{ bother() ? text.act.shoo : phase() === 'bite' ? text.act.bite : hint()?.tone === 'stop' ? hint()!.text : '' }}</p>
+      <p class="sr" aria-live="polite">{{ told() }}</p>
+    }
+
+    <!-- ================================= OVER ================================ -->
+    @if (screen() === 'over' && versus()) {
+      <section class="over">
+        @if (online.results(); as r) { <fg-podium [results]="r" [wanted]="online.wanted()" [busy]="online.busy()" (again)="again()" (leave)="leave()" /> }
+        @else { <p class="note stay">{{ net.counting }}</p> }
+      </section>
+    }
+    @if (screen() === 'over' && result(); as r) {
+      <section class="over">
+        <div class="sheet">
+          <div class="sum">
+            <h2 tabindex="-1">{{ text.overTitle }}</h2>
+            <p class="total"><b>{{ r.score }}</b> {{ text.score }}</p>
+            <p class="best" [class.new]="r.best">@if (r.best) { {{ text.newBest }} } @else { {{ text.best }}: {{ saved().best }} }</p>
+          </div>
+          <div class="award"><svg viewBox="-24 -24 48 60" aria-hidden="true"><path class="tail" d="M-12 8L-16 34 -7 28 0 34 7 28 16 34 12 8Z" /><circle r="20" /><path class="star" d="M0 -12L3.5 -3.8 12 -3.1 5.5 2.6 7.4 11 0 6.5 -7.4 11 -5.5 2.6 -12 -3.1 -3.5 -3.8Z" /></svg><strong>{{ text.awards[r.award] }}</strong></div>
+          <div class="haul">
+            <p>{{ r.landed ? text.overCount(r.landed) : text.overNone }}@if (r.streak > 1) {<span>, {{ text.overStreak(r.streak) }}</span> }</p>
+            <ul>@for (f of r.fish; track f.fish; let i = $index) { <li [style.--n]="i" [class.koi]="f.fish === 'koi'"><img [src]="pictures[f.fish]" [alt]="text.fish[f.fish]" [title]="text.fish[f.fish]" /><b>×{{ f.n }}</b></li> }</ul>
+          </div>
+          <fg-rods [rod]="saved().rod" [folded]="true" (pick)="pickRod($event)" />
+          <div class="actions"><button class="btn main" type="button" (click)="play()">{{ text.again }}</button><button class="btn" type="button" (click)="leave()">{{ text.leave }}</button></div>
+        </div>
+      </section>
+    }
+    <!-- The line to the others. -->
+    @if (online.link() === 'slow') { <p class="link" role="status">{{ net.reconnecting }}<i aria-hidden="true"></i></p> }
+    @if (online.link() === 'lost') { <div class="cover far" role="alert"><h2>{{ net.lost }}</h2><p>{{ net.lostNote }}</p><button class="btn" type="button" (click)="leave()">{{ net.leave }}</button></div> }
+    @if (online.elsewhere()) { <div class="cover far" role="alert"><h2>{{ net.tab }}</h2><p>{{ net.tabNote }}</p><button class="btn main" type="button" [disabled]="online.busy()" (click)="go('comeBack')">{{ net.here }}</button><button class="btn small" type="button" (click)="online.elsewhere.set(false)">{{ text.leave }}</button></div> }
+  </main>
+</div>
+
+<ng-template #speaker><svg viewBox="0 0 24 24" aria-hidden="true"><path class="full" d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4z" />@if (soundOff()) { <path d="M16 9.5l5 5M21 9.5l-5 5" /> } @else { <path d="M15.5 9.2q2 2.8 0 5.6M18.3 6.8q3.8 5.2 0 10.4" /> }</svg></ng-template>

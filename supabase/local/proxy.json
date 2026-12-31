@@ -1,0 +1,3 @@
+{
+  "/local-db": { "target": "http://127.0.0.1:15421", "pathRewrite": { "^/local-db": "" }, "ws": true, "changeOrigin": true }
+}

@@ -68,6 +68,11 @@ export const routes: Routes = [
       import('./pages/mended-sea-game/mended-sea-game.component').then(m => m.MendedSeaGameComponent),
   },
   {
+    path: 'fishing-game',
+    loadComponent: () =>
+      import('./pages/fishing-game/fishing-game.component').then(m => m.FishingGameComponent),
+  },
+  {
     path: 'event/chloe-1st-birthday',
     loadComponent: () =>
       import('./pages/chloe-birthday/chloe-birthday.component').then(m => m.ChloeBirthdayComponent),

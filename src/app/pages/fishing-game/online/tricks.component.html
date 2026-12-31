@@ -1,0 +1,31 @@
+@if (open()) {
+  <div class="panel" role="group" [attr.aria-label]="t.pickCard">
+    <div class="cards">
+      @for (c of list; track c; let i = $index) {
+        <button type="button" [class.on]="card() === c" [disabled]="c === 'shield' && !mayShield()" [style.--n]="i" [attr.aria-pressed]="card() === c" [attr.aria-label]="t.cards[c][0] + '. ' + t.cards[c][1]" (click)="pick(c)"><img [src]="pictures[c]" alt="" /><kbd>{{ i + 1 }}</kbd></button>
+      }
+    </div>
+    @if (card(); as c) {
+      <p><b>{{ t.cards[c][0] }}</b> {{ t.cards[c][1] }}</p>
+      @if (c !== 'shield') {
+        <div class="targets" role="radiogroup" [attr.aria-label]="t.pickTarget">
+          @for (x of targets(); track x.m.s) {
+            <button type="button" role="radio" [class.on]="target()?.s === x.m.s" [attr.aria-checked]="target()?.s === x.m.s" [disabled]="!!x.safe" (click)="aim(x.m.s)"><img [src]="portrait(x.m.c)" alt="" /><span>{{ x.m.name }}</span></button>
+          }
+        </div>
+      }
+      <button class="btn main send" type="button" [disabled]="c !== 'shield' && !target()" (click)="send()">{{ c === 'shield' ? t.protect : target() ? t.send(target()!.name) : t.nobody }}</button>
+    } @else { <p><b>{{ t.pickCard }}</b></p> }
+  </div>
+}
+@if (may() && !open() && !taught()) { <p class="tip">{{ hintText }}</p> }
+<button class="trick" type="button" [class.full]="may()" [attr.aria-expanded]="open()" [attr.aria-disabled]="!may()" [attr.aria-label]="open() ? t.close : may() ? t.meterFull : t.meter(mine().charge, mine().need)" (click)="toggle()">
+  @if (open()) { <svg viewBox="0 0 24 24" aria-hidden="true"><path class="x" d="M7 7l10 10M17 7L7 17" /></svg> }
+  @else {
+    <svg viewBox="-34 -34 68 68" aria-hidden="true">
+      <circle class="bomb" cx="-2" cy="5" r="20" /><path class="cap" d="M7-18l9 7-6 7-9-7Z" /><path class="fuse" d="M12-15C15-26 26-26 27-17" /><path class="spark" d="M27-24l2.5 5 5.5 0-4 4 2 6-6-3-5 4 1-6-5-4 6-1Z" /><path class="eyes" d="M-12 1l7 3M8 1L1 4M-9 14q7 6 14 0" /><path class="shine" d="M-16-1Q-14-9-7-11" />
+    </svg>
+    <span class="pips" aria-hidden="true">@for (on of pips(); track $index) { <i [class.on]="on"></i> }</span>
+    @if (may()) { <kbd>Q</kbd> }
+  }
+</button>

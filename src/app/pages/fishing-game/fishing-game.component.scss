@@ -1,0 +1,288 @@
+// Tiny Tides: cream paper with an ink outline, like the drawings. The bay itself is drawn in bay-stage.ts.
+@use 'paper' as *;
+
+// SIL OFL, see src/assets/fonts/Lemon/ and src/assets/fonts/Baloo2/
+@font-face { font-family: 'Lemon'; src: url('/assets/fonts/Lemon/Lemon-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Baloo 2'; src: url('/assets/fonts/Baloo2/Baloo2-Variable.woff2') format('woff2-variations'); font-weight: 400 800; font-display: swap; }
+
+:host {
+  --deep: #1f6f8b; --shallow: #7fd1c7; --sand: #f6e3b4; --coral: #f2785c; --sun: #ffc94d; --ink: #22333b; --foam: #fffdf7;
+  --good: #4f9d84;
+  --edge: 3px solid var(--ink);
+  --spring: cubic-bezier(0.3, 1.7, 0.5, 1);
+  display: block; color: var(--ink); font: 600 1.0625rem/1.35 'Baloo 2', system-ui, sans-serif; letter-spacing: 0;
+}
+.fg { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; background: var(--shallow); }
+.frame { position: relative; flex: 1; min-height: 0; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bay { position: absolute; inset: 0; }
+:host ::ng-deep .bay canvas { display: block; width: 100% !important; height: 100% !important; margin: 0 !important; }
+
+// The game has its own cursor: a white hand, and a golden one over everything that can be pressed.
+// The site hides all normal cursors with !important, so the hands need it too. Its own ring is only
+// hidden while this page is open, so it comes back by itself on every other page.
+::ng-deep body:has(app-fishing-game) app-cursor { visibility: hidden; }
+:host .fg {
+  &, ::ng-deep * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='38' viewBox='0 0 32 36'%3E%3Cpath d='M11.5 19V6.5a3 3 0 0 1 6 0V15l7.2 1.7a4 4 0 0 1 3 4.6l-1.3 7.2a6 6 0 0 1-5.9 5h-5.2a6 6 0 0 1-4.7-2.3L4.3 23.4a2.7 2.7 0 0 1 4-3.6z' fill='%23fffdf7' stroke='%2322333b' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E") 15 4, auto !important; }
+  ::ng-deep :is(a, button:not(.surface), input, label, [role='button']), ::ng-deep :is(a, button:not(.surface), label, [role='button']) * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='38' viewBox='0 0 32 36'%3E%3Cpath d='M11.5 19V6.5a3 3 0 0 1 6 0V15l7.2 1.7a4 4 0 0 1 3 4.6l-1.3 7.2a6 6 0 0 1-5.9 5h-5.2a6 6 0 0 1-4.7-2.3L4.3 23.4a2.7 2.7 0 0 1 4-3.6z' fill='%23ffc94d' stroke='%2322333b' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E") 15 4, pointer !important; }
+}
+
+@include paper;
+
+.cover {
+  position: absolute; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; background: var(--shallow); font-size: 1.25rem;
+  p { max-width: 32ch; }
+  svg { width: 130px; }
+  path { fill: none; stroke: var(--foam); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 60 40; animation: swell 1.4s linear infinite; }
+}
+@keyframes swell { to { stroke-dashoffset: -100; } }
+
+// --------------------------------------------------------------------- home
+.home { position: absolute; inset: 0 0 auto; z-index: 5; display: grid; justify-items: center; gap: clamp(8px, 1.6vh, 16px); padding: clamp(16px, 5vh, 52px) 16px 0; text-align: center; pointer-events: none; button { pointer-events: auto; } }
+.logo {
+  font: 400 clamp(3.4rem, min(17vw, 15vh), 8rem)/0.92 'Lemon', 'Baloo 2', sans-serif; color: var(--foam); paint-order: stroke fill; -webkit-text-stroke: 0.17em var(--ink); filter: drop-shadow(0 0.06em 0 var(--ink));
+  .word { display: inline-block; white-space: nowrap; margin: 0 0.12em; }
+  i { display: inline-block; font-style: normal; transform: rotate(calc((mod(var(--n), 3) - 1) * 4deg)); animation: float 3.2s calc(var(--n) * -0.38s) ease-in-out infinite; }
+  .word:last-child i { color: var(--sun); }
+}
+@keyframes float { 50% { translate: 0 -0.09em; } }
+.tagline { max-width: 26ch; padding: 4px 16px; border-radius: 999px; background: rgba(255, 253, 247, 0.92); font-size: 1.0625rem; text-wrap: balance; b { font-size: 1.25rem; } }
+
+// In the water under the boat, where it hides nobody.
+.tackle { position: absolute; z-index: 5; left: 12px; right: 12px; bottom: max(14px, calc(env(safe-area-inset-bottom) + 8px)); pointer-events: none; }
+
+.home > .btn { margin-top: 4px; }
+.pair { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; .btn { padding-inline: 18px; font-size: 1.125rem; } }
+.btn:disabled { opacity: 0.75; }
+.notice { max-width: 34ch; padding: 6px 16px; border: var(--edge); border-radius: 18px 21px 17px 22px; background: #ffd9cc; font-weight: 800; line-height: 1.2; text-wrap: balance; }
+.options { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.mixer {
+  display: grid; justify-items: center; gap: 2px; width: min(100%, 300px); padding: 10px 18px 14px; border: var(--edge); border-radius: 26px 30px 24px 31px; background: var(--foam); box-shadow: 0 5px 0 var(--ink); animation: deal 0.34s var(--spring); pointer-events: auto;
+  label { display: grid; grid-template-columns: 72px 1fr; align-items: center; width: 100%; text-align: left; font-weight: 800; }
+  input { width: 100%; min-width: 0; height: 48px; margin: 0; accent-color: #b63f26; }
+}
+
+// ------------------------------------------------------------------ playing
+.surface { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; padding: 0; border: 0; background: none; touch-action: none; outline-offset: -8px !important; &:focus-visible { box-shadow: none; } }
+
+.bar { position: absolute; z-index: 6; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; pointer-events: none; }
+.pill { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; border: var(--edge); border-radius: 18px 21px 17px 22px; background: var(--foam); font-size: 1.5rem; font-variant-numeric: tabular-nums; line-height: 1; }
+.purse { justify-self: start; padding-left: 9px; background: var(--sun); svg { width: 46px; } b { min-width: 2ch; text-align: right; } }
+.clock { justify-content: center; min-width: 88px; &.hurry { background: var(--coral); animation: beat 1s ease-in-out infinite; } }
+.tools { justify-self: end; display: flex; gap: 6px; }
+// The gauge: a line tension from slack at the bottom to too tight at the top, and beside it the catch.
+.gauge { position: absolute; z-index: 5; left: 0; top: 0; display: flex; gap: 7px; height: clamp(190px, 34vh, 270px); pointer-events: none; will-change: transform; }
+.tube, .basket { position: relative; border: var(--edge); overflow: hidden; background: var(--foam); animation: arrive 0.4s var(--spring); }
+@keyframes arrive { from { transform: scale(0.6); opacity: 0; } }
+.tube { width: 54px; border-radius: 24px 27px 23px 28px; background: linear-gradient(var(--coral), #f7a68f) top / 100% calc((1 - var(--to)) * 100%) no-repeat, linear-gradient(#dceeea, #c5e4df); }
+.zone { position: absolute; left: 0; right: 0; bottom: calc(var(--from) * 100%); height: calc((var(--to) - var(--from)) * 100%); border-block: 3px solid var(--ink); background: #8fd6ae; transition: background 0.15s; }
+.good .zone { background: #6fe0a0; }
+@keyframes wag { from { transform: rotate(-7deg) scale(1.04); } to { transform: rotate(7deg) scale(1.12); } }
+.band { position: absolute; left: 0; right: 0; bottom: calc(var(--gold) * 100%); height: calc(var(--wide) * 100%); display: grid; place-items: center; border-block: 3px solid var(--ink); background: linear-gradient(#ffe48f, #ffc02e); svg { width: 20px; } path { fill: var(--foam); stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; } }
+.rich {
+  .band { background: linear-gradient(#fff6cf, #ffd23f); svg { animation: twinkle 0.38s ease-in-out infinite alternate; } }
+  .tube, .basket { box-shadow: 0 0 0 4px var(--sun), 0 0 22px 6px rgba(255, 201, 77, 0.85); }
+  .basket span { animation: rush 0.36s linear infinite; }
+}
+@keyframes twinkle { from { transform: scale(0.95) rotate(-12deg); } to { transform: scale(1.3) rotate(12deg); } }
+@keyframes rush { to { background-position-y: -18.4px; } }
+.danger { position: absolute; left: 50%; top: calc((1 - var(--to)) * 50%); height: min(26px, calc((1 - var(--to)) * 82%)); transform: translate(-50%, -50%); path { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; } }
+.needle { position: absolute; left: -4px; right: -4px; bottom: calc(var(--tension) * (100% - 14px)); height: 14px; border: var(--edge); border-radius: 8px; background: var(--foam); box-shadow: 0 0 0 1.5px var(--foam); }
+.tight .tube { animation: rattle 0.12s linear infinite; }
+@keyframes rattle { 25% { transform: translate(2.5px, -1px) rotate(1deg); } 75% { transform: translate(-2.5px, 1px) rotate(-1deg); } }
+.fight .basket { display: none; }
+.basket { width: 24px; border-radius: 12px 14px 11px 14px; background: #d5e3e2; span { position: absolute; inset: 0; background: repeating-linear-gradient(168deg, #ffd973 0 9px, var(--sun) 9px 18px) 0 0 / 100% calc(100% + 19px); transform-origin: bottom; transform: translateY(calc((1 - var(--caught)) * 100%)); border-top: var(--edge); } }
+// The ink of an octopus covers the gauge as well. The face of the otter, the golden glow and the sound still tell how it goes.
+.spill {
+  position: absolute; inset: 0; display: none;
+  img { position: absolute; left: var(--x); top: var(--y); width: var(--w); opacity: calc(var(--wet) * 1.4); transform: translate(-50%, calc(-50% + (1 - var(--wet)) * 46px)) scale(var(--spread), calc(var(--spread) * (1.5 - var(--wet) * 0.3))) rotate(var(--r)); }
+  img:nth-child(1) { --x: 44%; --y: 46%; --w: 138%; --r: 84deg; }
+  img:nth-child(2) { --x: 34%; --y: 17%; --w: 104%; --r: 12deg; }
+  img:nth-child(3) { --x: 40%; --y: 76%; --w: 116%; --r: 190deg; }
+  img:nth-child(4) { --x: 87%; --y: 18%; --w: 82%; --r: 100deg; }
+  img:nth-child(5) { --x: 88%; --y: 49%; --w: 88%; --r: 262deg; }
+  img:nth-child(6) { --x: 86%; --y: 80%; --w: 84%; --r: 80deg; }
+}
+.inked .spill { display: block; }
+
+// The signs that stand in the water, one for each zone.
+.signs { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+.sign {
+  position: absolute; translate: -50% -50%; display: flex; align-items: center; gap: 7px; min-height: 48px; padding: 4px 14px 4px 11px; border: var(--edge); border-radius: 17px 20px 16px 21px; background: var(--foam); font-size: 1.1875rem; font-weight: 800; line-height: 1; white-space: nowrap; pointer-events: auto; box-shadow: 0 4px 0 var(--ink);
+  animation: rise 0.42s calc(var(--n) * 0.06s) var(--spring) backwards;
+  // The post under the sign.
+  &::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 100%; width: 9px; height: 17px; margin-left: -5px; border: var(--edge); border-top: 0; border-radius: 0 0 5px 5px; background: #c08552; }
+  svg { height: auto; } path { fill: #8fc3d8; stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; } circle { fill: var(--ink); }
+  em { position: absolute; right: -9px; top: -17px; padding: 3px 8px; border: var(--edge); border-radius: 13px 15px 12px 16px; background: var(--coral); font-size: 1rem; font-style: normal; font-weight: 800; animation: beat 1.4s ease-in-out infinite; }
+  &.hot { background: var(--sun); path { fill: var(--foam); } }
+  // With others: three small fish, and one goes when the water gets busy.
+  .school { --one: 22px; display: grid; grid-template-columns: repeat(2, var(--one)); gap: 1px 2px; svg { width: var(--one); } svg:first-child { grid-column: 1 / 3; justify-self: center; } path { fill: #6fb6d2; stroke-width: 3.4; transition: fill 0.4s, opacity 0.4s; } }
+  .school .off path { fill: none; stroke-dasharray: 4 4; opacity: 0.4; }
+  .school.low svg:not(.off) path { fill: var(--coral); }
+  &:hover { background: #ffeebc; } &.hot:hover { background: #ffd97e; }
+  &:active { transform: translateY(3px) scale(1.03, 0.95); box-shadow: 0 1px 0 var(--ink); }
+}
+// Everything that is news stands in one column, so nothing covers anything else.
+.news { position: absolute; z-index: 6; left: 8px; right: 8px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.event {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 10px; max-width: 100%; padding: 4px 16px; border: var(--edge); border-radius: 18px 21px 17px 22px; background: var(--foam); font-size: 1.125rem; line-height: 1.3; text-align: center; animation: herald 0.6s var(--spring);
+  strong { white-space: nowrap; }
+  // The explanation folds away once it has been read.
+  small { flex-basis: 100%; max-height: 1.5em; overflow: hidden; font-size: 1rem; animation: fold 0.4s 4s ease-in forwards; }
+  &.hunt, &.won { background: linear-gradient(#ffe48f, #ffc02e); }
+  &.storm { background: #cfe0e8; }
+  &.rush { background: var(--coral); }
+}
+@keyframes herald { from { transform: translateY(60px) scale(1.7) rotate(-5deg); opacity: 0; } 55% { transform: translateY(26px) scale(1.35); opacity: 1; } }
+@keyframes fold { to { max-height: 0; opacity: 0; } }
+.meter { position: relative; width: 104px; height: 24px; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; background: var(--foam); i { position: absolute; inset: 0 auto 0 0; background: #f29d38; transition: width 0.5s var(--spring); } b { position: relative; display: block; font-size: 1rem; line-height: 21px; } }
+
+.line { font-size: 1.0625rem; }
+.giant, .duel { background: #cfc9ee; }
+// The giant between two boats. It slides to the one who pulls better, and the line under it is the time.
+.rope {
+  flex-basis: 100%; display: grid; grid-template-columns: auto minmax(110px, 190px) auto; align-items: center; gap: 0 6px; padding-bottom: 5px; line-height: 1;
+  > img { z-index: 1; width: 46px; height: 42px; object-fit: contain; &:last-of-type { transform: scaleX(-1); } }
+  b { max-width: 8ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; }
+  u { height: 6px; border-radius: 3px; background: linear-gradient(var(--ink), var(--ink)) 50% 50% / calc(var(--left, 1) * 100%) 100% no-repeat, rgba(34, 51, 59, 0.2); }
+}
+.pull {
+  position: relative; height: 26px; border: var(--edge); border-radius: 13px 15px 12px 16px; background: #ffd9cc;
+  i { position: absolute; inset: 0 auto 0 0; width: calc((1 - var(--share, 0.5)) * 100%); border-right: var(--edge); border-radius: 10px 0 0 10px; background: #8fd6ae; }
+  img { position: absolute; left: clamp(24%, calc((1 - var(--share, 0.5)) * 100%), 76%); top: 50%; width: 74px; translate: -50% -58%; }
+}
+
+// With others: the ranking stands on the left, so the news makes room for it.
+.ranks { position: absolute; z-index: 6; left: 10px; top: calc(max(10px, env(safe-area-inset-top)) + 56px); width: clamp(132px, 17vw, 190px); transition: transform 0.3s, opacity 0.3s; }
+.prank {
+  display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 10px 4px 6px; border: var(--edge); border-radius: 22px 26px 21px 27px; background: #ffd9cc; font-weight: 800; line-height: 1.15; animation: deal 0.45s var(--spring), leave 0.3s 2.6s ease-in forwards;
+  img { flex: none; width: 58px; height: 54px; object-fit: contain; animation: chuckle 0.24s 0.3s ease-in-out 5 alternate; } .what { width: 46px; height: 44px; animation: none; }
+  p { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; } em { display: block; width: fit-content; padding: 0 9px; border: 2px solid var(--ink); border-radius: 9px 11px 8px 12px; background: var(--sun); font-style: normal; rotate: -3deg; } small { display: block; font-size: 1rem; font-weight: 500; }
+}
+@keyframes chuckle { from { transform: rotate(-4deg); } to { transform: rotate(5deg) translateY(-3px); } }
+.count { position: absolute; z-index: 8; left: 50%; top: 36%; translate: -50% -50%; font: 400 clamp(5rem, 26vmin, 11rem)/1 'Lemon', 'Baloo 2', sans-serif; color: var(--sun); paint-order: stroke fill; -webkit-text-stroke: 0.16em var(--ink); white-space: nowrap; pointer-events: none; animation: tick 0.95s var(--spring) both; }
+@keyframes tick { from { transform: scale(2.2) rotate(-8deg); opacity: 0; } 30%, 78% { transform: scale(1); opacity: 1; } to { transform: scale(0.7); opacity: 0; } }
+.waiting { padding: 3px 16px; border: var(--edge); border-radius: 16px 19px 15px 20px; background: var(--sun); font-weight: 800; }
+.link { position: absolute; z-index: 19; left: 50%; bottom: 92px; translate: -50% 0; padding: 4px 18px; border: var(--edge); border-radius: 18px 21px 17px 22px; background: var(--foam); font-weight: 800; pointer-events: none; animation: rise 0.4s var(--spring); i { display: inline-block; width: 1.4em; text-align: left; &::after { content: '...'; display: inline-block; overflow: hidden; vertical-align: bottom; animation: dots 1.2s steps(4) infinite; } } }
+@keyframes dots { from { width: 0; } to { width: 1.2em; } }
+.far { z-index: 21; background: rgba(127, 209, 199, 0.94); h2 { font: 400 1.75rem/1.2 'Lemon', 'Baloo 2', sans-serif; } }
+.friends { form { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; } label { flex-basis: 100%; font-weight: 800; } input { width: 8.4em; height: 48px; padding: 0 10px; border: var(--edge); border-radius: 14px 17px 13px 18px; background: #fff; font: 400 1.25rem/1 'Lemon', 'Baloo 2', monospace; letter-spacing: 0.1em; text-align: center; text-transform: uppercase; color: inherit; user-select: text; -webkit-user-select: text; } }
+.stay { animation: deal 0.4s var(--spring); }
+
+.offer { position: relative; margin-top: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 128px)); justify-content: center; gap: 6px; width: 100%; p { position: absolute; z-index: 1; left: 50%; top: -19px; translate: -50% 0; padding: 0 14px; border: var(--edge); border-radius: 15px 18px 14px 19px; background: var(--sun); font-size: 1.125rem; font-weight: 800; animation: rise 0.4s var(--spring); } }
+.gift {
+  position: relative; display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 48px; padding: 11px 4px 6px; border: var(--edge); border-radius: 20px 24px 19px 25px; background: var(--foam); font-size: 1rem; line-height: 1.12; text-align: center; pointer-events: auto; box-shadow: 0 5px 0 var(--ink);
+  animation: ashore 0.62s calc(var(--n) * 0.09s) var(--spring) backwards; transition: transform 0.18s var(--spring);
+  img { height: 48px; } strong { font-size: 1.0625rem; } kbd { position: absolute; left: 6px; top: 6px; }
+  &:hover { transform: translateY(-3px) rotate(-1.2deg); background: #fff3cf; }
+  &:active { transform: translateY(4px) scale(1.02, 0.96); box-shadow: 0 1px 0 var(--ink); }
+}
+@keyframes ashore { from { transform: translateY(150px) rotate(calc((var(--n) - 1) * 24deg)) scale(0.5); opacity: 0; } }
+
+.card {
+  display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; gap: 4px 12px; max-width: 100%; margin-top: clamp(0px, 3vh, 34px); padding: 10px 20px 12px 14px; border: var(--edge); border-radius: 26px 30px 24px 31px; background: var(--foam); box-shadow: 0 6px 0 var(--ink); animation: deal 0.5s var(--spring);
+  > img { width: 116px; height: 84px; object-fit: contain; animation: wag 0.6s ease-in-out infinite alternate; }
+  div { display: grid; justify-items: start; }
+  strong { font-size: 1.375rem; line-height: 1.1; }
+  .plus { font: 400 2rem/1.15 'Lemon', 'Baloo 2', sans-serif; color: #b63f26; }
+  .ribbon { padding: 1px 10px; border: 2px solid var(--ink); border-radius: 9px 11px 8px 12px; background: var(--coral); font-style: normal; font-weight: 800; font-size: 1rem; line-height: 1.2; rotate: -3deg; }
+  &.rare { background: radial-gradient(circle at 26% 45%, #fffdf7 10%, #ffe9a6 62%, #ffd35c); }
+  ul { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin: 0; padding: 0; list-style: none; }
+  li { display: flex; align-items: center; gap: 4px; padding: 1px 10px; border: 2px solid var(--ink); border-radius: 10px 12px 9px 13px; background: #dff1ec; font-size: 1rem; line-height: 1.35; white-space: nowrap; img { height: 22px; } }
+  .gold, .chest { background: #ffe07f; } .hot, .rush { background: #ffc4b5; } .robbed { background: #ffd9cc; } .kept { background: #c9f0d6; }
+}
+.flyer { position: absolute; z-index: 8; left: 0; top: 0; opacity: 0; font: 400 2rem/1 'Lemon', 'Baloo 2', sans-serif; color: var(--sun); paint-order: stroke fill; -webkit-text-stroke: 8px var(--ink); pointer-events: none; }
+
+.hint {
+  position: absolute; z-index: 6; left: 50%; bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px)); translate: -50% 0; display: flex; align-items: center; gap: 10px; padding: 9px 20px 9px 14px; border: var(--edge); border-radius: 22px 26px 21px 27px; background: var(--foam); font-size: 1.375rem; font-weight: 800; line-height: 1.15; white-space: nowrap; pointer-events: none; animation: deal 0.34s var(--spring);
+  svg { width: 32px; overflow: visible; animation: tap 0.9s ease-in-out infinite; transform-origin: 60% 100%; }
+  path { fill: var(--sun); stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+  &.hold svg { animation: press 1.6s ease-in-out infinite; }
+  &.now { background: var(--sun); path { fill: var(--foam); } svg { animation-duration: 0.45s; } }
+  &.gold { background: linear-gradient(#ffe48f, #ffc02e); path { fill: var(--foam); } }
+  &.stop { background: var(--coral); path { fill: var(--foam); } svg { animation: lift 0.6s var(--spring) infinite alternate; } }
+}
+// A visitor: every tap fills the ring of the button a little more.
+.shoo {
+  position: absolute; z-index: 6; left: 50%; bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px)); translate: -50% 0; display: grid; grid-template-columns: auto auto; align-items: center; gap: 0 9px; padding: 6px 20px 9px 12px; border: var(--edge); border-radius: 22px 26px 21px 27px; background: var(--sun); font-size: 1.5rem; line-height: 1.1; white-space: nowrap; pointer-events: none; animation: deal 0.24s var(--spring), beat 0.5s 0.24s linear infinite;
+  img { width: 50px; height: 46px; object-fit: contain; grid-row: 1 / 3; }
+  i { height: 13px; border: 2px solid var(--ink); border-radius: 7px; background: linear-gradient(var(--coral), var(--coral)) 0 0 / calc(var(--share) * 100%) 100% no-repeat, var(--foam); }
+}
+@keyframes tap { 50% { transform: translateY(7px) scale(1.04, 0.9); } }
+@keyframes press { 25%, 80% { transform: translateY(7px) scale(1.05, 0.88); } }
+@keyframes lift { from { transform: translateY(4px); } to { transform: translateY(-9px); } }
+.note { max-width: 100%; padding: 7px 20px; border: var(--edge); border-radius: 20px 24px 19px 25px; background: var(--foam); font-size: 1.25rem; font-weight: 800; white-space: nowrap; pointer-events: none; animation: deal 0.4s var(--spring), leave 0.25s 1.25s ease-in forwards; }
+@keyframes leave { to { transform: translateY(-16px); opacity: 0; } }
+
+// --------------------------------------------------------------------- over
+.over { position: absolute; inset: 0; z-index: 9; display: grid; place-items: safe center; padding: 12px; background: rgba(31, 111, 139, 0.42); overflow: auto; }
+.total { font-size: 1.25rem; b { font: 400 3.25rem/1.1 'Lemon', 'Baloo 2', sans-serif; color: #b63f26; } }
+.best.new { display: inline-block; padding: 0 14px; border: var(--edge); border-radius: 14px 17px 13px 18px; background: var(--sun); font-weight: 800; animation: beat 1.2s 0.8s ease-in-out 3; }
+.award { display: flex; align-items: center; gap: 10px; padding: 4px 18px 4px 12px; border-radius: 22px; background: #dff1ec; font-size: 1.1875rem; animation: turn 0.7s 0.45s var(--spring) backwards; svg { width: 38px; } .tail { fill: var(--coral); } circle { fill: var(--sun); } .star { fill: var(--foam); } path, circle { stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; } }
+@keyframes turn { from { transform: rotateX(100deg) scale(0.7); opacity: 0; } }
+.haul { width: 100%;
+  ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 8px; margin: 6px 0 0; padding: 0; list-style: none; }
+  li { display: grid; justify-items: center; width: 60px; line-height: 1.1; animation: rise 0.4s calc(0.7s + var(--n) * 0.09s) var(--spring) backwards; } img { width: 60px; height: 42px; object-fit: contain; }
+  .koi { border-radius: 14px; background: #ffe9a6; }
+}
+.actions { display: flex; justify-content: center; gap: 12px; margin-top: 6px; .btn { padding-inline: 20px; } }
+
+// A phone: smaller words during the match, so that the bay stays in view. Everything that can be
+// pressed keeps 48 pixels for the finger, also where it looks smaller.
+@media (max-width: 760px), (max-height: 480px) {
+  .tools .round, .sign { &::after { content: ''; position: absolute; inset: -7px -4px; } }
+  .pill { height: 38px; padding: 0 10px; gap: 6px; font-size: 1.1875rem; } .purse { padding-left: 6px; svg { width: 34px; } } .clock { min-width: 66px; }
+  .tools .round { position: relative; width: 40px; height: 40px; svg { width: 21px; } }
+  .news { top: calc(max(10px, env(safe-area-inset-top)) + 43px); gap: 5px; }
+  .ranks { top: calc(max(10px, env(safe-area-inset-top)) + 45px); width: 114px; }
+  .event { gap: 0 7px; padding: 2px 10px; font-size: 0.9375rem; line-height: 1.25; small { font-size: 0.8125rem; } } .line { font-size: 0.875rem; }
+  .meter { width: 84px; height: 20px; b { font-size: 0.8125rem; line-height: 17px; } }
+  .rope { grid-template-columns: auto minmax(84px, 130px) auto; gap: 0 4px; padding-bottom: 3px; > img { width: 34px; height: 30px; } b { font-size: 0.8125rem; } } .pull { height: 20px; img { width: 56px; } }
+  .prank { gap: 5px; padding: 2px 9px 2px 4px; font-size: 0.875rem; line-height: 1.1; animation-delay: 0s, 2s; img { width: 36px; height: 33px; } .what { width: 27px; height: 26px; } em { padding: 0 6px; } small { font-size: 0.8125rem; } &.hurt small { display: none; } }
+  .note { padding: 4px 13px; font-size: 1rem; line-height: 1.15; }
+  .waiting { font-size: 0.9375rem; }
+  .offer { gap: 5px; p { top: -15px; padding: 0 11px; font-size: 0.9375rem; } }
+  .gift { gap: 0; padding: 7px 3px 5px; font-size: 0.8125rem; box-shadow: 0 4px 0 var(--ink); img { height: 36px; } strong { font-size: 0.875rem; } }
+  .card { gap: 2px 9px; padding: 5px 13px 7px 8px; box-shadow: 0 4px 0 var(--ink); > img { width: 74px; height: 52px; } strong { font-size: 1.0625rem; } .plus { font-size: 1.5rem; } .ribbon, li { font-size: 0.8125rem; } li { padding: 0 7px; img { height: 18px; } } }
+  .sign { gap: 5px; min-height: 38px; padding: 2px 11px 2px 8px; font-size: 1rem; box-shadow: 0 3px 0 var(--ink); .school { --one: 17px; } em { right: -8px; top: -14px; padding: 2px 6px; font-size: 0.8125rem; } }
+  .hint { gap: 7px; padding: 6px 14px 6px 9px; font-size: 1.0625rem; svg { width: 24px; } }
+  .shoo { font-size: 1.25rem; img { width: 42px; height: 38px; } }
+  .gauge { height: clamp(180px, 32vh, 250px); gap: 5px; } .tube { width: 46px; } .basket { width: 20px; }
+}
+@media (max-width: 760px) and (min-height: 481px) {
+  .beside { .event, .prank, .note { align-self: flex-end; max-width: calc(100% - 118px); white-space: normal; text-align: center; } .event strong { white-space: normal; } .offer ~ .prank { align-self: center; max-width: 100%; } .event, .prank:not(.offer ~ .prank) { transform-origin: 100% 50%; } .card { position: absolute; top: 84px; margin-top: 0; transition: top 0.25s var(--spring); } &:has(.prank) .card { top: 122px; } }
+  // Left of the button for the tricks.
+  fg-tricks ~ .hint { left: calc(50% - 36px); max-width: calc(100% - 92px); white-space: normal; svg { flex: none; } } fg-tricks ~ .shoo { left: calc(50% - 36px); }
+  // Three cards need the whole width, so the ranking steps aside.
+  .aside { transform: translateX(-110%); opacity: 0; }
+}
+@media (max-width: 400px) { .bar { gap: 5px; } .sheet > fg-rods { margin-inline: -7px; } }
+// Not much room for the title of the game.
+@media (max-height: 720px) { .tagline { padding-block: 1px; } .logo { font-size: clamp(3rem, min(15vw, 12vh), 6rem); } .home { padding-top: 14px; } }
+// A phone on its side: the boat keeps the left, the words go to the right.
+@media (max-height: 480px) {
+  .home { padding-top: 8px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 14px; }
+  .logo { flex-basis: 100%; } .options { margin: 0; }
+  .logo .word { margin-inline: 0.1em; }
+  .home > .btn { margin-top: 0; min-height: 48px; padding-block: 4px; }
+  .tagline { display: none; }
+  .tackle { left: max(12px, min(44%, calc(100% - 462px))); bottom: max(8px, env(safe-area-inset-bottom)); }
+  .gauge { height: 56vh; }
+  .hint, .shoo { left: 63%; }
+  .ranks { width: 124px; } .beside { left: 144px; } .count { top: 45%; }
+  .aside { transform: translateX(-110%); opacity: 0; }
+  .home > .btn { padding-inline: 20px; font-size: 1.125rem; } .pair { flex-wrap: nowrap; .btn { min-height: 48px; padding-block: 4px; } }
+  .news { left: 34%; right: 104px; gap: 5px; }
+  .offer { margin: 0 -92px 0 0; width: calc(100% + 92px); p { display: none; } }
+  .gift { grid-template-columns: auto 1fr; justify-items: start; align-items: center; padding: 4px 6px; gap: 0 4px; text-align: left; img { height: 34px; grid-row: 1 / 3; } span { grid-column: 2; } strong { line-height: 1; } kbd { left: auto; right: -6px; top: -8px; } }
+  .offer { grid-template-columns: repeat(3, minmax(0, 150px)); }
+  .card { margin-top: 0; }
+  .mixer { grid-template-columns: 1fr 1fr auto; gap: 14px; width: min(100%, 640px); padding: 4px 16px; label { grid-template-columns: auto 1fr; gap: 8px; } }
+  .over { padding: 8px 12px 14px; }
+  .sheet { width: min(100%, 680px); padding: 10px 20px 14px; gap: 4px 18px; grid-template-columns: auto 1fr; align-items: center; }
+  .sum { grid-row: 1 / 3; } .sheet > fg-rods { grid-column: 1 / -1; } .actions { grid-column: 1 / -1; flex-wrap: nowrap; .btn { min-height: 48px; padding-block: 4px; } }
+  .total b { font-size: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prank img, .link i::after, .logo i, .card > img, .hint svg, .clock.hurry, .sign em, .best.new, .tight .tube, .cover path, .rich .band svg, .rich .basket span { animation: none; }
+  .shoo, .prank, .count, .stay, .link, .card, .hint, .note, .sheet, .tube, .basket, .sign, .gift, .offer p, .award, .haul li, .mixer, .event { animation-name: fade; }
+}

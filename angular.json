@@ -64,6 +64,9 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "local": {
+              "fileReplacements": [{ "replace": "src/app/services/supabase-project.ts", "with": "src/app/services/supabase-project.local.ts" }]
             }
           },
           "defaultConfiguration": "production"
@@ -76,6 +79,10 @@
             },
             "development": {
               "buildTarget": "photo-collage-app:build:development"
+            },
+            "local": {
+              "buildTarget": "photo-collage-app:build:development,local",
+              "proxyConfig": "supabase/local/proxy.json"
             }
           },
           "defaultConfiguration": "development"

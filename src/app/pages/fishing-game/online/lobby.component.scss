@@ -1,0 +1,57 @@
+@use '../paper' as *;
+@include paper;
+
+.lobby { gap: 8px; padding: 14px 16px 18px; }
+.invite { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.code { padding: 2px 14px 2px 18px; border: var(--edge); border-radius: 16px 19px 15px 20px; background: var(--sun); font: 400 1.75rem/1.4 'Lemon', 'Baloo 2', monospace; letter-spacing: 0.14em; user-select: all; -webkit-user-select: all; }
+.seats { font-weight: 800; }
+fg-rods { width: 100%; }
+.crew {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; width: 100%; margin: 0; padding: 0; list-style: none;
+  li { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; padding: 1px 8px 1px 5px; border: 2px solid var(--ink); border-radius: 15px 18px 14px 19px; background: #dff1ec; animation: rise 0.4s var(--spring); }
+  .me { grid-column: 1 / -1; background: #ffe9a6; }
+  // The cards below show it too, and the name needs the room.
+  li:has(form) .gear { display: none; }
+  img { flex: none; width: 36px; height: 32px; object-fit: contain; }
+  .gear { width: 34px; height: 26px; margin-left: auto; }
+  small { font-size: 1rem; white-space: nowrap; }
+  form { display: flex; flex: 1; gap: 4px; min-width: 0; }
+  input { flex: 1; min-width: 0; height: 40px; padding: 0 6px; border: 2px solid var(--ink); border-radius: 9px; background: #fff; font: inherit; color: inherit; user-select: text; -webkit-user-select: text; }
+}
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 800; font-size: 1rem; }
+// A long name takes two lines instead of losing its end.
+span.name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 0.9375rem; line-height: 1.1; text-align: left; }
+button.name { flex: 1; display: flex; align-items: center; gap: 4px; min-height: 48px; margin: -6px 0; padding: 0; border: 0; background: none; text-align: left; span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } svg { flex: none; width: 20px; } path { fill: var(--sun); stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; } }
+.ok { flex: none; min-width: 44px; height: 40px; padding: 0 6px; border: 2px solid var(--ink); border-radius: 9px; background: var(--sun); font-weight: 800; }
+.problem { padding: 2px 14px; border-radius: 12px; background: #ffd9cc; font-weight: 800; }
+.rules { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.lengths {
+  display: flex; border: var(--edge); border-radius: 22px 25px 21px 26px; overflow: hidden; background: var(--foam);
+  button { min-width: 62px; min-height: 44px; padding: 0 8px; border: 0; background: none; font-weight: 800; & + button { border-left: 2px solid var(--ink); } &[aria-checked='true'] { background: var(--sun); } &:focus-visible { outline-offset: -6px; box-shadow: none; } }
+}
+.switch { padding-block: 2px; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-top: 2px; }
+.btn.main:disabled { background: #dde6e3; font-size: 1.0625rem; box-shadow: none; transform: none; }
+.wait { font-weight: 800; }
+// Start stays on the screen, however many players there are.
+.actions { position: sticky; z-index: 1; bottom: -14px; width: calc(100% + 32px); margin-bottom: -18px; padding: 7px 16px 14px; border-radius: 0 0 26px 30px; background: linear-gradient(transparent, var(--foam) 9px); }
+
+@media (max-width: 420px) {
+  .crew { gap: 4px 6px; li { min-height: 36px; gap: 3px; padding-inline: 3px 4px; } img { width: 29px; height: 26px; } .gear { width: 23px; height: 20px; } li:not(.me) small { display: none; } }
+  span.name { font-size: 0.8125rem; }
+  .invite { flex-wrap: nowrap; gap: 6px; .btn { padding-inline: 12px; white-space: nowrap; } }
+  .code { padding: 2px 8px 2px 12px; font-size: 1.5rem; letter-spacing: 0.08em; }
+  // With a Share button too, the code gets its own line.
+  .invite:has(.btn ~ .btn) { flex-wrap: wrap; .code { margin-inline: 20%; } }
+  fg-rods { width: calc(100% + 8px); }
+  .short { flex-wrap: nowrap; .wait { line-height: 1.15; } }
+}
+@media (max-height: 480px) {
+  .lobby { width: min(100%, 720px); grid-template-columns: auto auto; gap: 4px 12px; padding: 7px 14px 12px; h2, .seats { grid-column: 1; } .invite { grid-area: 1 / 2 / 3 / 3; flex-wrap: nowrap; .btn { white-space: nowrap; } } .switch { min-height: 44px; small { display: none; } } .rules { flex-wrap: nowrap; gap: 6px; } .lengths button { min-width: 56px; padding: 0 5px; } .crew, .actions, .problem, fg-rods { grid-column: 1 / -1; } .actions { bottom: -8px; margin-bottom: -12px; } }
+  // A Share button makes the first line longer, so the rules get one of their own.
+  .lobby:has(.invite .btn ~ .btn) { h2 { text-wrap: balance; } .rules, > .switch { grid-column: 1 / -1; } .invite .btn { padding-inline: 12px; } }
+  .lengths button { white-space: nowrap; }
+  .crew { grid-auto-flow: dense; grid-template-columns: repeat(5, minmax(0, 1fr)); .me { grid-column: auto; .gear { display: none; } } .me:has(form) { grid-column: 1 / -1; } li { gap: 4px; padding-right: 4px; } .gear { width: 24px; } img { width: 28px; } small { display: none; } }
+  .lobby h2 { font-size: 1.25rem; text-wrap: nowrap; } .code { font-size: 1.25rem; } span.name { font-size: 0.8125rem; } .btn.main { min-height: 48px; padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { .sheet, .crew li { animation-name: fade; } }

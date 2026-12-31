@@ -5,9 +5,15 @@
     "ng": "ng",
     "start": "ng serve",
     "dev": "ng serve --host 0.0.0.0",
+    "dev:local": "node supabase/local/db.mjs start && ng serve --host 0.0.0.0 --configuration local",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "db:start": "node supabase/local/db.mjs start",
+    "db:stop": "node supabase/local/db.mjs stop",
+    "db:reset": "node supabase/local/db.mjs reset",
+    "bot:tiny-tides": "node supabase/local/bot.mjs",
+    "test:db": "node --test --test-force-exit --test-timeout=20000 --test-concurrency=1 \"supabase/tests/*.test.mjs\""
   },
   "private": true,
   "dependencies": {
@@ -26,6 +32,7 @@
     "contentful": "^11.12.5",
     "express": "^5.3.0",
     "gsap": "^3.15.0",
+    "phaser": "4.3.0",
     "rxjs": "~7.8.0",
     "sharp": "^0.35.6",
     "three": "^0.169.0",

@@ -1,0 +1,37 @@
+@use '../paper' as *;
+@include paper;
+
+.podium { gap: 9px; width: min(100%, 470px); padding: 14px 14px 18px; }
+ol { margin: 0; padding: 0; list-style: none; }
+.top {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 5px; width: min(100%, 390px);
+  li { display: grid; justify-items: center; min-width: 0; line-height: 1.15; animation: rise 0.5s calc(0.25s + var(--n) * 0.28s) var(--spring) backwards; }
+  img { width: 68px; height: 60px; object-fit: contain; margin-bottom: -5px; }
+  b { max-width: 100%; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; }
+  span { width: 100%; border: var(--edge); border-radius: 12px 14px 0 0; font: 400 1.25rem/1.5 'Lemon', 'Baloo 2', sans-serif; }
+  .p1 { img { width: 88px; height: 76px; } span { padding-bottom: 25px; background: var(--sun); } }
+  .p2 span { padding-bottom: 11px; background: #cfe0e8; } .p3 span { background: #eec39a; }
+}
+.all {
+  display: grid; gap: 4px; width: 100%;
+  li { align-self: start; border: 2px solid var(--ink); border-radius: 14px 17px 13px 18px; background: #dff1ec; line-height: 1.12; scroll-margin: 8px 0 96px; animation: turn 0.5s calc(1s + var(--n) * 0.13s) var(--spring) backwards; }
+  button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 48px; padding: 2px 6px 2px 7px; border: 0; border-radius: 12px 15px 11px 16px; background: none; text-align: left; line-height: inherit; &:hover { background: rgba(255, 253, 247, 0.55); } &:focus-visible { outline-offset: -4px; outline-color: var(--ink); box-shadow: none; } }
+  .more { flex: none; width: 20px; transition: transform 0.25s var(--spring); path { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; } } .open .more { transform: rotate(180deg); }
+  .me { background: #ffe07f; }
+  i { min-width: 1.2em; font-style: normal; font-weight: 800; text-align: right; } img { width: 38px; height: 34px; object-fit: contain; }
+  .who { flex: 1; min-width: 0; display: grid; b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } em { font-style: normal; font-size: 1rem; } }
+  .what { display: grid; justify-items: end; b { font-size: 1.1875rem; } small { font-size: 1rem; } }
+}
+@keyframes turn { from { transform: rotateX(100deg) scale(0.8); opacity: 0; } }
+.feud { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 8px; padding: 2px 14px 5px; border-radius: 18px; background: #ffd9cc; b { flex-basis: 100%; } img { width: 36px; height: 32px; } }
+.wanted { padding: 1px 16px; border: var(--edge); border-radius: 15px 18px 14px 19px; background: var(--sun); font-weight: 800; animation: beat 1.2s ease-in-out 3; }
+// The way on is always on the screen, also under a list of ten.
+.on { position: sticky; z-index: 1; bottom: -14px; display: grid; justify-items: center; gap: 7px; width: calc(100% + 28px); margin-bottom: -18px; padding: 9px 14px 14px; border-radius: 0 0 26px 30px; background: linear-gradient(transparent, var(--foam) 10px); }
+.actions { display: flex; justify-content: center; gap: 12px; .btn { padding-inline: 20px; } }
+@media (min-width: 700px) {
+  .podium.many { width: min(100%, 760px); }
+  .many .all { grid-auto-flow: column; grid-template: repeat(var(--half), auto) / repeat(2, minmax(0, 1fr)); gap: 4px 10px; }
+}
+@media (max-width: 760px), (max-height: 480px) { .podium { gap: 7px; } .all { li { font-size: 0.9375rem; } .who em, .what small { font-size: 0.8125rem; } .what b { font-size: 1.0625rem; } } .top b { font-size: 0.9375rem; } .feud { font-size: 0.9375rem; } }
+@media (max-height: 480px) { .on { bottom: -8px; } .btn { min-height: 48px; padding-block: 4px; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .top li, .all li { animation-name: fade; } .wanted { animation: none; } }

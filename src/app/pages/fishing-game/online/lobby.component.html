@@ -1,0 +1,52 @@
+<div class="sheet lobby">
+  <h2 tabindex="-1" aria-live="polite">{{ title() }}</h2>
+
+  @if (room().code; as code) {
+    <div class="invite">
+      <output class="code" [attr.aria-label]="t.code + ' ' + code.split('').join(' ')">{{ code }}</output>
+      <button class="btn small" type="button" (click)="copy(field)">{{ copied() ? t.copied : t.copy }}</button>
+      @if (canShare) { <button class="btn small" type="button" (click)="share()">{{ t.share }}</button> }
+      <input #field class="sr" readonly tabindex="-1" aria-hidden="true" [value]="link()" />
+    </div>
+  }
+
+  <p class="seats">{{ t.seats(room().players.length) }}</p>
+  <ul class="crew">
+    @for (p of room().players; track p.s) {
+      <li [class.me]="p.s === me()">
+        <img [src]="portrait(p.c)" alt="" />
+        @if (p.s === me() && editing()) {
+          <form (submit)="$event.preventDefault(); save(name.value)">
+            <input #name [value]="p.name" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done" [attr.aria-label]="t.rename" (keydown.escape)="editing.set(false); $event.stopPropagation()" />
+            <button class="ok" type="submit">{{ t.keep }}</button>
+          </form>
+        } @else if (p.s === me()) {
+          <button class="name" type="button" (click)="editing.set(true)" [attr.aria-label]="p.name + ', ' + t.rename"><span>{{ p.name }}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4.5L16.5 4.5l3 3L9 18Z" /></svg></button>
+        } @else { <span class="name">{{ p.name }}</span> }
+        <img class="gear" [src]="rodPictures[p.rod]" [alt]="text.rods.full(text.rods.names[p.rod][0])" [title]="text.rods.full(text.rods.names[p.rod][0])" />
+        @if (!room().open && (p.w || p.s === room().host)) { <small>{{ p.w ? t.wins(p.w) : t.host }}</small> }
+      </li>
+    }
+  </ul>
+  <fg-rods [rod]="rod()" (pick)="pickRod.emit($event)" />
+  @if (problem()) { <p class="problem" role="alert">{{ problem() }}</p> }
+
+  @if (!room().open) {
+    @if (hosting() && count() === null) {
+      <div class="rules">
+        <div class="lengths" role="radiogroup">
+          @for (m of lengths; track m) { <button type="button" role="radio" [attr.aria-checked]="room().minutes === m" (click)="options.emit({ minutes: m, sabotage: room().sabotage })">{{ t.minutes(m) }}</button> }
+        </div>
+        <button class="switch" type="button" role="switch" [attr.aria-checked]="room().sabotage" (click)="options.emit({ minutes: room().minutes, sabotage: !room().sabotage })"><i class="knob" aria-hidden="true"></i><b>{{ t.sabotage }}</b></button>
+      </div>
+    } @else { <p>{{ t.minutes(room().minutes) }}, {{ room().sabotage ? t.sabotageOn : t.sabotageOff }}</p> }
+  }
+  <button class="switch" type="button" role="switch" [attr.aria-checked]="relaxed()" (click)="relax.emit(!relaxed())"><i class="knob" aria-hidden="true"></i><span><b>{{ text.relaxed }}</b> <small>{{ text.relaxedNote }}</small></span></button>
+
+  <div class="actions" [class.short]="!hosting()">
+    @if (hosting() && count() === null) { <button class="btn main" type="button" [disabled]="!ready()" (click)="start.emit()">{{ ready() ? t.start : t.needTwo }}</button> }
+    @else if (!room().open && count() === null) { <p class="wait">{{ t.hostStarts(hostName()) }}</p> }
+    @if (bored()) { <button class="btn main" type="button" (click)="practice.emit()">{{ t.meanwhile }}</button> }
+    <button class="btn small" type="button" (click)="leave.emit()">{{ t.leave }}</button>
+  </div>
+</div>

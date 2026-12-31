@@ -1,0 +1,37 @@
+// The paper, the ink and the buttons. Every part of the game uses the same ones.
+@mixin paper {
+  h2, p { margin: 0; }
+  b, strong { font-weight: 800; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  button { font: inherit; color: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button:focus-visible { outline: 4px solid var(--foam); outline-offset: 2px; box-shadow: 0 0 0 8px var(--ink); }
+
+  .btn {
+    min-height: 56px; padding: 10px 28px; border: var(--edge); border-radius: 20px 24px 19px 25px; background: var(--foam); font-weight: 800; font-size: 1.1875rem; box-shadow: 0 5px 0 var(--ink); transition: transform 0.18s var(--spring), box-shadow 0.18s var(--spring);
+    small { margin-left: 6px; font-size: 1rem; font-weight: 600; }
+    &.main { background: var(--sun); font-size: 1.375rem; }
+    &:hover { transform: translateY(-2px); box-shadow: 0 7px 0 var(--ink); }
+    &:active { transform: translateY(4px) scale(1.02, 0.97); box-shadow: 0 1px 0 var(--ink); }
+  }
+  .btn.small { min-height: 48px; padding: 6px 18px; font-size: 1.0625rem; box-shadow: 0 3px 0 var(--ink); }
+  .switch {
+    display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 16px 4px 8px; border: var(--edge); border-radius: 24px 27px 23px 28px; background: var(--foam); text-align: left; line-height: 1.1;
+    small { display: block; font-size: 1rem; font-weight: 600; }
+    .knob { position: relative; flex: none; width: 50px; height: 28px; border: var(--edge); border-radius: 15px; background: #d5e3e2; transition: background 0.2s; &::after { content: ''; position: absolute; top: 1px; left: 1px; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); transition: transform 0.28s var(--spring); } }
+    &[aria-checked='true'] .knob { background: #6fe0a0; &::after { transform: translateX(22px); } }
+  }
+  .round { width: 48px; height: 48px; padding: 0; display: grid; place-items: center; border: var(--edge); border-radius: 50%; background: var(--foam); pointer-events: auto; svg { width: 25px; } path { fill: none; stroke: var(--ink); stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; } .full { fill: var(--ink); } &:active { transform: scale(0.9); } }
+
+  kbd { display: none; min-width: 24px; padding: 2px 6px; border: 2px solid var(--ink); border-radius: 7px; background: var(--foam); font: 800 1rem/1.1 'Baloo 2', sans-serif; text-align: center; }
+  @media (hover: hover) and (pointer: fine) { kbd { display: inline-block; } }
+
+  .sheet {
+    display: grid; justify-items: center; gap: 10px; width: min(100%, 430px); padding: 18px 18px 22px; border: var(--edge); border-radius: 32px 38px 30px 39px; background: var(--foam); box-shadow: 0 8px 0 var(--ink); text-align: center; animation: deal 0.6s var(--spring);
+    h2 { font: 400 1.625rem/1.15 'Lemon', 'Baloo 2', sans-serif; outline: 0; text-wrap: balance; }
+  }
+}
+@keyframes deal { from { transform: translateY(70px) scale(0.4) rotate(-14deg); opacity: 0; } }
+@keyframes rise { from { transform: translateY(26px) scale(0.5); opacity: 0; } }
+@keyframes beat { 20% { transform: scale(1.09); } 45% { transform: scale(1); } }
+@keyframes fade { from { opacity: 0; } }

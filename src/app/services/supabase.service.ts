@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SUPABASE_PROJECT } from './supabase-project';
 
 @Injectable({
   providedIn: 'root'
@@ -8,11 +9,12 @@ export class SupabaseService {
   private supabase: SupabaseClient;
 
   constructor() {
-    const supabaseUrl = 'https://hqnfpjdkdiauzqolrwzn.supabase.co';
-    const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhxbmZwamRrZGlhdXpxb2xyd3puIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTI1OTgxMzgsImV4cCI6MjA2ODE3NDEzOH0.4ZSbFBjQ9EHYLNyfj0kq9tbD7qhY_YudCuN0s75SZiA';
-    
-    this.supabase = createClient(supabaseUrl, supabaseAnonKey);
+    this.supabase = createClient(SUPABASE_PROJECT.url, SUPABASE_PROJECT.key);
   }
+
+  // For Tiny Tides, which calls functions and listens to a channel instead of
+  // reading tables. It is the same client that every other game uses.
+  get client(): SupabaseClient { return this.supabase; }
 
   // Insert a high score. weaponId is the base weapon the run was forged from
   // (the game's weapon id, e.g. 'hammer') — stored in its own column so the

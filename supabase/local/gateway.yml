@@ -1,0 +1,15 @@
+# The same addresses as a real Supabase project: /rest/v1 and /realtime/v1.
+_format_version: '1.1'
+services:
+  - name: rest
+    url: http://rest:3000/
+    routes: [{ name: rest, strip_path: true, paths: [/rest/v1/] }]
+    plugins: [{ name: cors }]
+  - name: realtime-api
+    url: http://realtime-dev:4000/api
+    routes: [{ name: realtime-api, strip_path: true, paths: [/realtime/v1/api] }]
+    plugins: [{ name: cors }]
+  - name: realtime
+    url: http://realtime-dev:4000/socket
+    routes: [{ name: realtime, strip_path: true, paths: [/realtime/v1/] }]
+    plugins: [{ name: cors }]

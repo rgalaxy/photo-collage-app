@@ -1,0 +1,85 @@
+# A small Supabase of its own for developing Tiny Tides. It shares nothing with
+# other projects on this computer: its own containers, network, ports and data.
+#
+#   npm run db:start     start it, and run the game's migration
+#   npm run db:stop      stop it, the data stays
+#   npm run db:reset     throw the data away and start again
+#
+# Everything only listens on this computer (127.0.0.1). The passwords and keys
+# here are for this toy database alone. Never use them for a real project.
+name: tiny-tides
+
+x-secrets:
+  password: &password tiny-tides-local
+  jwt: &jwt tiny-tides-local-only-secret-of-forty-characters
+
+services:
+  db:
+    container_name: tiny-tides-db
+    image: public.ecr.aws/supabase/postgres:17.6.1.106
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, shared_buffers=64MB, -c, log_min_messages=error]
+    environment: { POSTGRES_PASSWORD: *password, PGPASSWORD: *password, JWT_SECRET: *jwt, JWT_EXP: 3600 }
+    # Below 49152: Windows takes blocks of ports above that for itself, and others after each restart.
+    ports: ['127.0.0.1:15422:5432']
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./first-run.sql:/docker-entrypoint-initdb.d/init-scripts/99-tiny-tides.sql:ro
+    healthcheck: { test: [CMD, pg_isready, -U, postgres, -h, 127.0.0.1], interval: 2s, timeout: 3s, retries: 60 }
+    mem_limit: 700m
+
+  rest:
+    container_name: tiny-tides-rest
+    image: public.ecr.aws/supabase/postgrest:v14.10
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      PGRST_DB_URI: postgresql://authenticator:tiny-tides-local@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_POOL: 10
+      PGRST_JWT_SECRET: *jwt
+    mem_limit: 150m
+
+  realtime:
+    container_name: tiny-tides-realtime
+    image: public.ecr.aws/supabase/realtime:v2.86.3
+    depends_on: { db: { condition: service_healthy } }
+    # The first part of the host name tells Realtime which project is meant.
+    networks: { default: { aliases: [realtime-dev] } }
+    environment:
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: supabase_admin
+      DB_PASSWORD: *password
+      DB_NAME: postgres
+      DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+      DB_ENC_KEY: tinytideslocaldb
+      API_JWT_SECRET: *jwt
+      METRICS_JWT_SECRET: *jwt
+      SECRET_KEY_BASE: tiny-tides-local-only-tiny-tides-local-only-tiny-tides-local-only
+      APP_NAME: realtime
+      ERL_AFLAGS: -proto_dist inet_tcp
+      DNS_NODES: "''"
+      RLIMIT_NOFILE: '10000'
+      SEED_SELF_HOST: 'true'
+      RUN_JANITOR: 'true'
+    healthcheck: { test: [CMD, curl, -sSfL, --head, -o, /dev/null, -H, 'Host: realtime-dev', 'http://127.0.0.1:4000/api/ping'], interval: 3s, timeout: 3s, retries: 40, start_period: 5s }
+    mem_limit: 600m
+
+  gateway:
+    container_name: tiny-tides-gateway
+    image: public.ecr.aws/supabase/kong:2.8.1
+    depends_on: [rest, realtime]
+    environment:
+      KONG_DATABASE: 'off'
+      KONG_DECLARATIVE_CONFIG: /home/kong/gateway.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: cors
+      KONG_NGINX_WORKER_PROCESSES: 1
+      KONG_MEM_CACHE_SIZE: 32m
+    ports: ['127.0.0.1:15421:8000']
+    volumes: ['./gateway.yml:/home/kong/gateway.yml:ro']
+    mem_limit: 250m
+
+volumes: { data: {} }
