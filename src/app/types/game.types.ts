@@ -1,4 +1,4 @@
-export type GameTag = 'single-player' | 'two-player' | 'arcade' | 'simulation' | 'strategy' | 'action';
+export type GameTag = 'single-player' | 'two-player' | 'online' | 'arcade' | 'simulation' | 'strategy' | 'action';
 
 export interface GameItem {
   id: string;
@@ -82,6 +82,14 @@ export const GAMES: GameItem[] = [
     tags: ['single-player', 'simulation', 'action'],
     imageUrl: '/assets/images/game-covers/mended-sea-cover.webp',
     route: '/mended-sea-game'
+  },
+  {
+    id: 'fishing-game',
+    title: 'Tiny Tides',
+    description: 'Cozy fishing with an otter, alone or online with up to ten players. Cast from your little boat, hold the fish in the gold, and reel in giants before the tide turns.',
+    tags: ['single-player', 'online', 'arcade'],
+    imageUrl: '/assets/images/game-covers/tiny-tides-cover.webp',
+    route: '/fishing-game'
   },
   {
     id: 'snake-game',
